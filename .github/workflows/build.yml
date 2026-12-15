@@ -1,0 +1,23 @@
+name: build-web
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with pygbag
+        run: |
+          python3 -m pip install pygbag
+          python3 -m pygbag --build $GITHUB_WORKSPACE
+      - name: Save zip for itch.io
+        uses: actions/upload-artifact@v4
+        with:
+          name: spirit-barrage-web
+          path: build/web
+      - name: Publish playable page
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: build/web
