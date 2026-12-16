@@ -1,322 +1,221 @@
-import asyncio
-# SPIRIT BARRAGE - FIRST PERSON  (pygame, touch + keyboard, with menus)
-# Android: install "Pydroid 3" -> Pip -> install "pygame" -> open this file -> Play.   Desktop: pip install pygame
-# Touch : drag left side = move | hold BARRAGE = punch | tap top numbers = swap stand | II = pause
-# Keys  : WASD/arrows move, SPACE punch, 1-8 stand, ESC pause/back, R reset
-import pygame, random, math, sys, os, json, array
-
-try: pygame.mixer.pre_init(11025, -16, 1, 512)
-except Exception: pass
-pygame.init()
-MIX = pygame.mixer.get_init()
-if not MIX:
-    try: pygame.mixer.init(11025, -16, 1, 512); MIX = pygame.mixer.get_init()
-    except Exception: MIX = None
-W, H, F = 900, 500, 420
-ANDROID = bool(os.environ.get("ANDROID_ARGUMENT")) or hasattr(sys, "getandroidapilevel")
-try:    screen = pygame.display.set_mode((W, H))
-except Exception: screen = pygame.display.set_mode((W, H))
-pygame.display.set_caption("SPIRIT BARRAGE")
-clock = pygame.time.Clock()
-view = pygame.Surface((W, H)); glow = pygame.Surface((W, H), pygame.SRCALPHA); RED = pygame.Surface((W, H), pygame.SRCALPHA)
-SHOT = sys.argv[sys.argv.index("--shot") + 1:] if "--shot" in sys.argv else None
-R = pygame.Rect
-
-_rect, _ell, _line, _circ = pygame.draw.rect, pygame.draw.ellipse, pygame.draw.line, pygame.draw.circle
-def _ri(r): return tuple(int(v) for v in r)
-def rrect(surf, col, rect, width=0, border_radius=0):
-    try: _rect(surf, col, _ri(rect), int(width), border_radius=border_radius)
-    except TypeError: _rect(surf, col, _ri(rect), int(width))
-def eclip(surf, col, rect, width=0): _ell(surf, col, _ri(rect), int(width))
-def line(surf, col, a, b, width=1): _line(surf, col, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), int(width))
-def circ(surf, col, c, r, width=0): _circ(surf, col, (int(c[0]), int(c[1])), max(1, int(r)), int(width))
-
-_fc = {}
-def FNT(sz):
-    if sz not in _fc: _fc[sz] = pygame.font.SysFont("impact", sz)
-    return _fc[sz]
-def text(surf, msg, sz, col, x, y, anchor="c", shadow=True):
-    def put(c, dx):
-        im = FNT(sz).render(msg, True, c); r = im.get_rect()
-        if anchor == "c": r.center = (x, y)
-        elif anchor == "l": r.midleft = (x, y)
-        else: r.midright = (x, y)
-        surf.blit(im, r.move(dx, dx))
-    if shadow: put((0, 0, 0), 2)
-    put(col, 0)
-def mix(a, b, t): return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-def lerp(a, b, t): return a + (b - a) * t
-
-# Change any "cry" to your own battle cry!
-STANDS = [
-    dict(name="Iron Comet",    color=(80, 140, 255),  rate=3, dmg=1.0, cry="HAH",    desc="Balanced all-rounder", fist=.23),
-    dict(name="Crimson Gale",  color=(255, 80, 80),   rate=2, dmg=.6,  cry="TATATA", desc="Blazing rapid fire",  fist=.20),
-    dict(name="Golden Dusk",   color=(255, 210, 60),  rate=5, dmg=2.2, cry="BAMBAM", desc="Slow, crushing hits", fist=.30, knock=2.0),
-    dict(name="Jade Tempest",  color=(60, 220, 120),  rate=6, dmg=.7,  cry="WHAM",   desc="Fan of fists",        fist=.23, spread=True),
-    dict(name="Violet Echo",   color=(180, 100, 255), rate=3, dmg=.8,  cry="ZUZUZU", desc="Perfect aim",         fist=.22, homing=True),
-    dict(name="Frost Pulse",   color=(120, 240, 255), rate=4, dmg=.8,  cry="CHILL",  desc="Freezes enemies",     fist=.22, freeze=True),
-    dict(name="Ember Rush",    color=(255, 150, 40),  rate=4, dmg=.7,  cry="BURN",   desc="Sets them on fire",   fist=.22, burn=True),
-    dict(name="Obsidian Ward", color=(170, 170, 190), rate=4, dmg=.8,  cry="GRAH",   desc="Blocks boss shots",   fist=.25, knock=3.0, guard=True),
-    dict(name="Neon Phantom",  color=(255, 90, 200),  rate=3, dmg=.9,  cry="ZAP",    desc="Critical hits",       fist=.22, crit=True),
-    dict(name="Terra Colossus",color=(180, 125, 70),  rate=4, dmg=1.4, cry="THUD",   desc="Takes half damage",   fist=.28, knock=2.0, armor=True),
-    dict(name="Mist Dancer",   color=(190, 245, 225), rate=3, dmg=.8,  cry="SWISH",  desc="Dodges 1 in 3 shots", fist=.21, phase=True),
-    dict(name="Venom Gnaw",    color=(170, 230, 50),  rate=3, dmg=.9,  cry="SKREE",  desc="Heals as you hit",    fist=.22, leech=True),
-]
-for s in STANDS: s["dark"] = mix(s["color"], (0, 0, 0), .35); s.setdefault("knock", 1.0)
-GLOW = (255, 255, 230)
-
-# ---------- shaded sphere ----------
-def ball2d(surf, sx, sy, Rr, col, n=7, lt_mix=.65, outline=False):
-    if Rr < 1 or sx + Rr < 0 or sx - Rr > W or sy + Rr < 0 or sy - Rr > H: return
-    dk, lt = mix(col, (0, 0, 0), .6), mix(col, (255, 255, 255), lt_mix)
-    if outline: circ(surf, mix(col, (0, 0, 0), .8), (int(sx), int(sy)), int(Rr) + 2)
-    for k in range(n):
-        t = k / max(1, n - 1); circ(surf, mix(dk, lt, t ** 1.3), (int(sx - .22 * Rr * t), int(sy - .28 * Rr * t)), max(1, int(Rr * (1 - .15 * t))))
-def proj(x, y, z):
-    z = max(z, .12); s = F / z; return W / 2 + x * s, H / 2 - y * s, s
-def sphere(x, y, z, r, col, surf=None, n=7):
-    if z < .25: return
-    sx, sy, s = proj(x, y, z); ball2d(surf or view, sx, sy, int(min(r * s, 1200)), col, n)
-def limb(p0, p1, r0, r1, col, steps=9):
-    n = 3 if steps > 12 else 7
-    for i in range(steps + 1):
-        t = i / steps; sphere(lerp(p0[0], p1[0], t), lerp(p0[1], p1[1], t), lerp(p0[2], p1[2], t), lerp(r0, r1, t), col, None, n)
-
-# ---------- 3D stand models (same designs as the .glb files) built from shaded spheres ----------
-def build_model(i):
-    S = STANDS[i]; body, arm = S["color"], S["dark"]; P = []
-    def ball(c, r, col): P.append((c[0], c[1], c[2], r, col))
-    def chain(a, b, r0, r1, col):
-        n = max(2, int(math.dist(a, b) / (min(r0, r1) * .7)))
-        for k in range(n + 1): t = k / n; ball([lerp(a[j], b[j], t) for j in range(3)], lerp(r0, r1, t), col)
-    def ell(c, s, col):
-        ax = max(range(3), key=lambda j: s[j]); r = sum(s[j] for j in range(3) if j != ax) / 2
-        n = max(1, round(s[ax] / r)); L = s[ax] - r
-        for k in range(n):
-            p = list(c); p[ax] += 0 if n == 1 else lerp(-L, L, k / (n - 1)); ball(p, r, col)
-    def spike(b, d, r, h, col):
-        ln = math.sqrt(sum(x * x for x in d)); u = [x / ln for x in d]
-        for k in range(6): t = k / 5; ball([b[j] + u[j] * h * t for j in range(3)], max(.012, r * (1 - t)), col)
-    for s in (1, -1):
-        fw = 0 if s == 1 else -.08; sh, el = (s * .56, 1.88, 0), (s * .62, 1.5, .18 + fw); wr = (s * .34, 1.74, .6 + fw); fi = (s * .31, 1.76, .72 + fw)
-        ball(sh, .17, body); chain(sh, el, .105, .1, body); chain(el, wr, .095, .085, body)
-        chain([lerp(el[j], wr[j], .6) for j in range(3)], wr, .125, .125, arm); ball(fi, .13, body)
-        for k in range(4): ball((fi[0] + (k - 1.5) * .05, fi[1] + .05, fi[2] + .1), .04, mix(body, (255, 255, 255), .3))
-        fz = .28 if s == 1 else -.05; kn = .1 if s == 1 else 0
-        chain((s * .2, 1.0, 0), (s * .22, .55, kn), .15, .13, body); chain((s * .22, .55, kn), (s * .22, .14, fz - .1), .12, .1, body)
-        ell((s * .22, .07, fz + .06), (.12, .08, .22), arm)
-    ell((0, 1.45, 0), (.42, .55, .26), body); ell((.2, 1.72, .15), (.2, .15, .12), body); ell((-.2, 1.72, .15), (.2, .15, .12), body)
-    ell((0, 1.02, 0), (.33, .2, .22), arm); chain((0, 1.95, 0), (0, 2.12, 0), .1, .1, body)
-    ell((0, 2.34, .02), (.2, .26, .23), body); ell((0, 2.2, .08), (.15, .12, .17), body); ell((0, 2.4, .17), (.2, .035, .1), arm)
-    for s in (1, -1): ball((s * .09, 2.35, .22), .04, GLOW)
-    for y in (1.5, 1.35, 1.2):
-        for s in (1, -1): ball((s * .08, y, .23), .07, body)
-    if i == 0:
-        ell((0, 2.62, -.02), (.03, .22, .3), arm); ell((.6, 2.0, 0), (.26, .1, .24), arm); ell((-.6, 2.0, 0), (.26, .1, .24), arm); ball((0, 1.75, .27), .06, GLOW)
-    elif i == 1:
-        for s in (1, -1):
-            chain((s * .42, 1.7, 0), (s * .5, 1.35, .25), .08, .08, body); chain((s * .5, 1.35, .25), (s * .3, 1.45, .6), .07, .07, body)
-            ball((s * .28, 1.46, .7), .1, body); spike((s * .14, 2.55, 0), (s * .6, 1, -.2), .05, .3, arm)
-    elif i == 2:
-        for s in (1, -1): ball((s * .31, 1.76, .72 + (0 if s == 1 else -.08)), .2, arm); ell((s * .6, 2.0, 0), (.24, .14, .24), arm)
-        for k in range(7): a = k * 2 * math.pi / 7; spike((.2 * math.cos(a), 2.56, .2 * math.sin(a)), (0, 1, 0), .05, .28, arm)
-    elif i == 3:
-        for a in (-1.0, -.5, 0, .5, 1.0): spike((math.sin(a) * .3, 1.9, -.28), (math.sin(a), .5 * math.cos(a), -.9), .08, 1.1, arm)
-        ell((0, 1.75, -.27), (.3, .4, .1), arm)
-    elif i == 4:
-        for k in range(36): a = k * 2 * math.pi / 36; ball((.84 * math.cos(a), 1.5, .84 * math.sin(a)), .02, arm)
-        for k in range(10): a = k * 2 * math.pi / 10; ball((.84 * math.cos(a), 1.5, .84 * math.sin(a)), .08, GLOW)
-    elif i == 5:
-        ice = mix(body, (255, 255, 255), .3)
-        for s in (1, -1):
-            spike((s * .3, 2.5, 0), (s * .5, 1, 0), .08, .5, ice); spike((s * .62, 2.0, 0), (s * .7, 1, 0), .1, .6, ice); spike((s * .15, 2.52, -.1), (s * .2, .6, -.6), .06, .4, ice)
-        spike((0, 2.55, 0), (0, 1, 0), .1, .7, ice)
-    elif i == 6:
-        fl = [(255, 200, 60), (255, 120, 20)]
-        for k, x in enumerate((-.2, 0, .2)): spike((x, 2.55, 0), (x * 2, 1, -.1), .08, .45 + .25 * (k == 1), fl[k % 2])
-        for x in (-.25, 0, .25): spike((x, 1.8, -.28), (x, .5, -1), .12, .8, fl[0 if x == 0 else 1])
-    elif i == 7:
-        for a in range(0, 360, 30):
-            ball((.7 * math.cos(math.radians(a)) * .85, 1.5 + .7 * math.sin(math.radians(a)) * .85, 1.0), .09, arm)
-        ell((0, 1.5, 1.0), (.55, .55, .1), arm); ball((0, 1.5, 1.12), .2, body)
-        for s in (1, -1): spike((s * .6, 2.0, 0), (s * .8, 1, 0), .08, .35, arm); spike((s * .45, 2.05, 0), (s * .4, 1, 0), .06, .3, arm)
-    elif i == 8:
-        for s_ in (1, -1):
-            pts = [(s_ * .5, 2.6, 0), (s_ * .65, 2.4, 0), (s_ * .55, 2.3, 0), (s_ * .75, 2.05, 0)]
-            for a_, b_ in zip(pts, pts[1:]): chain(a_, b_, .04, .03, GLOW)
-        ell((0, 2.36, .2), (.19, .05, .05), GLOW); ell((0, 1.75, .27), (.12, .12, .04), GLOW); spike((0, 2.55, 0), (0, 1, 0), .06, .4, arm)
-    elif i == 9:
-        for s_ in (1, -1): ball((s_ * .62, 2.0, 0), .3, arm); ball((s_ * .7, 1.85, .05), .2, arm); ball((s_ * .31, 1.76, .72 + (0 if s_ == 1 else -.08)), .2, arm)
-        for x_, y_ in ((-.2, 1.9), (.2, 1.9), (0, 1.5)): ball((x_, y_, -.35), .22, arm)
-    elif i == 10:
-        for s_ in (1, -1):
-            pts = [(s_ * .3, 1.9, -.25), (s_ * .55, 1.6, -.5), (s_ * .7, 1.2, -.7), (s_ * .6, .8, -.95), (s_ * .75, .4, -1.1)]
-            for a_, b_ in zip(pts, pts[1:]): chain(a_, b_, .07, .04, GLOW)
-        ell((0, 2.62, 0), (.2, .04, .2), GLOW)
-    else:
-        for s_ in (1, -1): spike((s_ * .15, 2.5, 0), (s_ * .9, 1, .1), .07, .5, arm); spike((s_ * .6, 2.0, 0), (s_ * .8, .7, 0), .1, .5, arm)
-        for k_ in range(8): a_ = k_ * 2 * math.pi / 8; ball((.55 * math.cos(a_), 1.0, .55 * math.sin(a_)), .08, GLOW)
-        ell((0, 2.18, .2), (.14, .04, .04), GLOW)
-    return P
-MODELS = [build_model(i) for i in range(len(STANDS))]
-
-def draw_model(surf, i, yaw, cx, cy, sc):
-    c, s = math.cos(yaw), math.sin(yaw); L = []
-    for (x, y, z, r, col) in MODELS[i]:
-        L.append((-x * s + (z - .2) * c, cx + (x * c + (z - .2) * s) * sc, cy - (y - 1.35) * sc, r * sc, col))
-    L.sort(key=lambda q: q[0])
-    for zr, sx, sy, rr, col in L: ball2d(surf, sx, sy, int(rr), col, 4, .3, True)
-
-# ---------- state ----------
-DZ, REACH, DHP = 6.5, 5.6, 500
-btns = [R(216 + i * 39, 40, 36, 44) for i in range(12)]
-FIRE = (790, 390); FIRE_R = 80
-U = dict(mode="menu", sound=True, scores=[], sel=0, yaw=.5, frm="menu", flash=None, ft=0, best=0, parts=[[random.randint(0, W), random.randint(0, H), random.uniform(.3, 1.2), random.randint(2, 6)] for _ in range(40)])
-touches = {}
-try: SAVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spirit_save.json")
-except Exception: SAVE = "spirit_save.json"
-
-def reset(stand=0):
-    return dict(px=0.0, pz=3.5, yaw=0.0, ph=0.0, lock=False, stand=stand, t=0, ehp=470, mhp=470, a=0.0, av=0.0, flash=0, frozen=0, burn=0, broke=0,
-                level=1, kills=0, boss=False, points=0, lvlstart=0, php=100, combo=0, ctimer=0, shots=[], btimer=0, dmgflash=0, msg=None, rec=False,
-                ptimer=0, gtimer=0, nextf=0, shake=0, ghosts=[], sparks=[], texts=[],
-                fists=[dict(p=None, side=-1, hit=False), dict(p=None, side=1, hit=False)])
-
-g = reset()
-def save():
-    if SHOT: return
-    try: json.dump(dict(stand=g["stand"], best=U["best"], scores=U["scores"], sound=U["sound"]), open(SAVE, "w"))
-    except Exception: pass
-
-try:
-    d = json.load(open(SAVE)); g["stand"] = int(d.get("stand", 0)) % len(STANDS); U["best"] = int(d.get("best", 0))
-    U["scores"] = [list(r) for r in d.get("scores", [])][:5]; U["sound"] = bool(d.get("sound", True))
-except Exception: pass
-
-HPMUL = .03 if (SHOT and "fast" in SHOT) else 1.0
-SND = {}; CH = [None]
-def _mk(samples):
-    a = array.array("h", samples)
-    if MIX[2] == 2:
-        b = array.array("h")
-        for v in a: b.append(v); b.append(v)
-        a = b
-    return pygame.mixer.Sound(buffer=a.tobytes())
-def tone(dur, f0, f1, vol, noise=0.0, decay=2.0, wave="sq"):
-    fr = MIX[0]; n = max(1, int(fr * dur)); out = []; ph = 0.0
-    for i in range(n):
-        t = i / n; ph += (f0 + (f1 - f0) * t) / fr; x = ph % 1
-        v = (1.0 if x < .5 else -1.0) if wave == "sq" else 2 * x - 1
-        if noise: v = v * (1 - noise) + random.uniform(-1, 1) * noise
-        out.append(int(v * vol * 30000 * (1 - t) ** decay))
-    return out
-def music_samples(fr):
-    step = int(fr * 60 / 132 / 2); chords = [(220.0, 261.6, 329.6), (174.6, 220.0, 261.6), (130.8, 164.8, 196.0), (196.0, 246.9, 293.7)]
-    bass = [110.0, 87.3, 65.4, 98.0]; pat = (0, 1, 2, 1, 0, 1, 2, 2); nc = 4 if fr <= 22050 else 2; out = [0] * (step * 8 * nc)
-    for c in range(nc):
-        for k in range(8):
-            f = chords[c][pat[k]] * (2 if k in (3, 7) else 1); st = (c * 8 + k) * step; ph = 0.0
-            for i in range(step):
-                ph += f / fr; out[st + i] += int((1500 if ph % 1 < .5 else -1500) * (1 - i / step) ** 1.5)
-        for q in range(2):
-            f = bass[c]; st = (c * 8 + q * 4) * step; ph = 0.0; ln = step * 4
-            for i in range(ln):
-                ph += f / fr; out[st + i] += int((2 * (ph % 1) - 1) * 2600 * (1 - i / ln) ** .7)
-    return out
-def start_music():
-    try:
-        if U["sound"] and CH[0] and "music" in SND: CH[0].play(SND["music"], loops=-1)
-    except Exception: pass
-def init_sound():
-    if not MIX or MIX[1] != -16 or SND: return
-    try:
-        def add(name, samples, vol=1.0): sd = _mk(samples); sd.set_volume(vol); SND[name] = sd
-        add("hit", tone(.10, 220, 60, .7, .55, 2), .9); add("tick", tone(.035, 800, 500, .5, .2, 1.5), .22); add("click", tone(.05, 900, 700, .5, 0, 1), .35)
-        add("break", tone(.55, 140, 40, .8, .9, 1.3), .9); add("hurt", tone(.28, 240, 70, .7, .3, 1.2), .8); add("shot", tone(.22, 700, 200, .5, .1, 1.5), .4)
-        add("boss", tone(.6, 100, 45, .8, .2, 1), .9)
-        jg = []
-        for f in (523.3, 659.3, 784.0, 1046.5): jg += tone(.11, f, f, .55, 0, 1.2)
-        add("clear", jg, .7); add("music", music_samples(MIX[0]), .35); CH[0] = pygame.mixer.Channel(0); start_music()
-    except Exception: SND.clear()
-def snd(n):
-    if U["sound"] and n in SND:
-        try: SND[n].play()
-        except Exception: pass
-def toggle_sound():
-    U["sound"] = not U["sound"]
-    try:
-        if U["sound"]: start_music()
-        elif CH[0]: CH[0].stop()
-    except Exception: pass
-    save()
-
-def setmode(m): U["mode"] = m; touches.clear()
-
-def buttons():
-    m = U["mode"]; sl = "SOUND: ON" if U["sound"] else "SOUND: OFF"
-    if m == "menu": return [(R(60, 160, 340, 56), "PLAY", "play", None), (R(60, 225, 340, 56), "SPIRITS", "stands", None), (R(60, 290, 340, 56), "SCORES", "scores", None), (R(60, 355, 340, 56), "HOW TO PLAY", "how", None), (R(60, 420, 200, 44), sl, "snd", None)]
-    if m in ("how", "scores"): return [(R(360, 420, 180, 60), "BACK", "back", None)]
-    if m == "pause": return [(R(280, 130, 340, 62), "RESUME", "resume", None), (R(280, 200, 340, 62), "SPIRITS", "stands", None), (R(280, 270, 340, 62), "MAIN MENU", "menu", None), (R(280, 340, 340, 50), sl, "snd", None)]
-    if m == "clear": return [(R(280, 250, 340, 64), "NEXT LEVEL", "nextlevel", None), (R(280, 325, 340, 64), "MAIN MENU", "menu", None)]
-    if m == "over": return [(R(280, 250, 340, 64), "RETRY", "retry", None), (R(280, 325, 340, 64), "MAIN MENU", "menu", None)]
-    if m == "select":
-        L = [(R(80, 240, 70, 80), "<", "prev", None), (R(750, 240, 70, 80), ">", "next", None), (R(10, 430, 130, 60), "BACK", "back", None), (R(760, 430, 130, 60), "EQUIP", "equip", None)]
-        return L + [(R(int(450 + (i - 5.5) * 50 - 22), 436, 44, 48), str(i + 1), f"pick:{i}", STANDS[i]["color"]) for i in range(len(STANDS))]
-    if m == "play": return [(R(10, 62, 64, 42), "II", "pause", None), (R(780, 36, 100, 40), "LOCK", "lock", None)] + [(btns[i], str(i + 1), f"stand:{i}", STANDS[i]["color"]) for i in range(len(STANDS))]
-    return []
-
-def do(a):
-    global g
-    snd("click")
-    if a == "play": lk = g["lock"]; g = reset(g["stand"]); g["lock"] = lk; setmode("play")
-    elif a == "lock": g["lock"] = not g["lock"]
-    elif a == "stands": U["frm"] = U["mode"]; U["sel"] = g["stand"]; setmode("select")
-    elif a in ("how", "scores"): setmode(a)
-    elif a == "back": setmode(U["frm"] if U["mode"] == "select" else "menu")
-    elif a == "resume": setmode("play")
-    elif a == "menu": record(); save(); setmode("menu")
-    elif a == "pause": setmode("pause")
-    elif a == "snd": toggle_sound()
-    elif a == "prev": U["sel"] = (U["sel"] - 1) % len(STANDS)
-    elif a == "next": U["sel"] = (U["sel"] + 1) % len(STANDS)
-    elif a.startswith("pick:"): U["sel"] = int(a[5:])
-    elif a == "equip": g["stand"] = U["sel"]; save(); setmode(U["frm"])
-    elif a.startswith("stand:"): g["stand"] = int(a[6:])
-    elif a == "nextlevel": g["level"] += 1; g["kills"] = 0; g["boss"] = False; g["php"] = 100; g["lvlstart"] = g["points"]; g["combo"] = 0; respawn(); setmode("play")
-    elif a == "retry": g["php"] = 100; g["points"] = g["lvlstart"]; g["kills"] = 0; g["boss"] = False; g["combo"] = 0; g["rec"] = False; respawn(); setmode("play")
-
-def press(i, x, y):
-    for r, lab, a, c in buttons():
-        if r.inflate(10, 10).collidepoint(x, y): U["flash"] = r; U["ft"] = 7; do(a); return
-    if U["mode"] == "play":
-        role = "fire" if (x - FIRE[0]) ** 2 + (y - FIRE[1]) ** 2 < (FIRE_R * 1.3) ** 2 else ("joy" if x < W * .45 and y > 110 else ("look" if y > 110 else None))
-        touches[i] = dict(role=role, x=x, y=y, ox=x, oy=y)
-    elif U["mode"] == "select": touches[i] = dict(role="rot", x=x, y=y, ox=x, oy=y)
-def drag(i, x, y):
-    t = touches.get(i)
-    if t:
-        if t["role"] == "rot": U["yaw"] += (x - t["x"]) * .012
-        elif t["role"] in ("look", "fire"): g["yaw"] += (x - t["x"]) * .006
-        t["x"], t["y"] = x, y
-def release(i): touches.pop(i, None)
-FD, FM, FU = (getattr(pygame, n, -1) for n in ("FINGERDOWN", "FINGERMOTION", "FINGERUP"))
-
-# ---------- gameplay ----------
-def cam(x, z):
-    dx, dz = x - g["px"], z - g["pz"]; c, sn = math.cos(g["yaw"]), math.sin(g["yaw"]); return dx * c - dz * sn, dx * sn + dz * c
-def dworld(): return 4.5 * math.sin(g["ph"]), 4.0 + 4.5 * math.cos(g["ph"])
-def dummy_pos(): return cam(*dworld())
-def aligned():
-    Xd, Zd = dummy_pos(); return Zd > .8 and abs(Xd) < .55 * Zd + .5
-
-def torso_target():
-    Xd, Zd = dummy_pos(); a = g["a"]; k = 1.3 if g["boss"] else 1.0
-    return Xd, -.5 + .7 * k * math.cos(a), Zd + .7 * k * math.sin(a) - .52 * k
-
-def burst(x, y, z, col, n=10):
-    sx, sy, _ = proj(x, y, z)
-    for _ in range(n):
-        ang = random.uniform(0, 6.28); sp = random.uniform(3, 11); g["sparks"].append([sx, sy, math.cos(ang) * sp, math.sin(ang) * sp, random.randint(8, 16), col])
-def hp_for(): return int(((1200 + 400 * g["level"]) if g["boss"] else (350 + 120 * g["level"])) * HPMUL) + 1
-def respawn():
-    g.update(a=0.0, av=0.0, flash=0, frozen=0, burn=0, broke=0, ghosts=[], shots=[], 
+# SPIRIT BARRAGE (compact build). The long text below is the packed game - do not edit it.
+import asyncio, zlib, base64, pygame
+D = """
+c-
+pmnYj@i?vfy|B3byv#(^MicB=xi$<s2t*+PRa&UfY@UwAZUcNtDD`5*3nu$bIL(Z#@7IASuN?GusbK0`Vvm3RQ)wLNQux;v}<zbi
+1BJ@xlMHF3&$+e7v&W9$#D>|8`<Etq&hBF0ZWflZ(r<FP3F*w)0>WHmoeZn=GuC)@`^Q$3Ze}SPxOQuvX#vF0Dg9$LnblN7I27t<
+x-6F0I=6mP)Kv&1$}}&Z7-
+}sHfa7J&HHs+R7GDYR#f$NR^kt*0C(>eVE>6@n&FcptWquEn&zj0%>4PlVENw!&zpf(KNJ%)+)Xat^ctW@p7srHncW(YpDJ|Ru*h
+vHXCbww;G2@3Qy7pD1y${Q+WLGBi0S>QXJxM;Wo8kh;PT2?_UK;5<jHWdjs%x{O*MNY*=2i&+Qx5$>lq4{c0RcZX4Exm4s=S9Yl<
+HiOvKn$E$|53NmP)ZqtSp!~fsYc-
+^pIpkRA&kR{uJXyB}($1rg=NjQquQD%Fd>vtMf)9b?E4Xfk%^@H$n5^gf<gg&Bp4Q+!oJrEsGv--
+j3kH6#e^iJntHWE*xnYE5H3n~o`0R2`Of?cB@S^Im&-pT-
+Sn=kP?JowhIP8-$-_<88M&?o+B`|iQ<m-iQEAKydyIF6TgoI2t9K1$*>_HNh2<I(ZOZ(l#3e7UOC>sFjtiy#fMEU^i(HK-Xdc?KJ
+xu={XXt21`tpLCLhKz|DKX_Rh|{9w^Wt9TmPHiA~K!tb-
+2Ry>~s)QMd)Hy{8uS;mvwywfa#Kku*%(0Ct(5Ba0ZyJQwj)G$ZZd>QY2+)%|A?~Xs6pB_W~i<9@yuYPcOdUl1oWt%!dGQYo;Uw|m
+4;iFw^Hq%9%)#|_{yupnH#3YMg@2X~2xJ*M{^NW1&i*S-
+19E=k9Xjr3gxrD#VXbn4MG>MXlhT|l7aJZUY0xhCV8k&XNfnI`rEyIIpII~7cWGD3jY|rd20seEhS%!AB&g}cTH3Jg5N1&5B)lG0
+fI|T$atVs;8F#r$IG+PXTP{(mH4U<t4OryJW=+?E}Gb%QvaiI(_jH6K>^<o#sFJt#yZ8zZwFrwtSUGogW3E*ev3;+#?^Jn&jXw|C
+*0KM$W!>)=I2(7`jdm}mvuDzRjU6haW^06o{4v4F!_csCX4cLnnsN+fA@kDgI3Lb5bi<06%2csF1*`NQUAwPV%vePHAkU+`l6LCf
+$38*%}KiBEgO-
+`1xc%3<y+w=o`+BIPI!6d5zV}Ihs6GSGO(Fj@iC>L*)&atWh{;^?g0jVHZ;$&ExU@wbc8b1uLlDkkqgdJ?|U}6nx`Y6f>(iMOtV2
+51-
+`!cbqcWev&!=6u|MzkW{O!QOF8_&e3)^KRSz_2%*Nx05JY+@r=dEIbn)?QNWRWv0zTv0s@MTI1qFDhyvCY<pSghd2m5o&^zwWp6X
+zq(olLd1ZkZo|IA|6mz?u0RMu47yA<AcSnD&8%vl2iMUJuqvQB_-
+tDEvu?eBy0rZx+Wx_M9@;HQ_hGUrcNkC~*a5XZ0IlKO0^0$4wt&WDTLX2&+QxT@6+f)4F$gBma-jT|gUc(BUzdQ4YhKj|)?*FiG^
+~9D31_{FS0Pdn`~&j>YOwn-W3LT={7wfZ4ghB1umwn3&4-
+=?<<RZ0c6xlut)^i*8P?tgOIWFJYJv9DOyWDF3V1$?(roDXt$L$4_`4)pfg)o47A!;TNDK~RHY|jok4P7T`#iYQ#d<jS)iM4H&BW
+l#;3-
+<qq4EZF!C910k78`MJoay(w1G^0f0y3U9Q3h$4+ihLYT_Lp+jo31@wdmH;XgI@C5S_Oa+fX;ghiC4YThmA>UIrM6`EIo@!tVxl2_
+qs6Q-Glf-a)o$3^gSFuDQ-J&A&Erv!w=|A%00#WNZ=<#oY-B>G`{gIX6%d3%=t`Fj*EL(n>4r|J0ch!R{y2|6J-eF?}PU-
+4gskMl5@!IrmzXqCeu0RbE?;uYX&2OuAkIL)l{JJ`tvAczgWZ35CR0`l(k<EKy9Okf1`rl&Bq!gaWcLWz_dkQqJS0muoe?bZb>s<
+AbQLc9*Djrr2Fi%awN>%|vsX)ePog`-
+EfvVhzracY2!VTbPk<7^D4jR=<Z8=Qt}4TX;$E)4xSba&$8w+pdF<t70_OhE@oQwtTQR0pFY3AKeAe0~SR?EvXZ2(vf`=99&%;=V
+n^6>{Ao({K(ItsI~0Oapj87EOYs+%-j7nZWZMU|fZ8egWpSgz4NtTZ3eAI=#{Yc}`nw;j7cH?={R^1-
+C#ai(omkrok$h8w=FewlJQWRxnI8NS~pB^&YukVh}H3rH!n`-@S`2zkR$s&58GYJe>nf9twz-
+S}p++XcrqeeC(p#zlZC1W&O4e9t_$gdhuIy?%BOUmw&rBImzKT4TEJ0CwUYtxJuk(zCz0|oGc_9HwP%xQiPd>4xC=DYttaPt)Ui!
+q7r@+IJFy4pmO2rv^t<Qq<ClnAsE~(LBAoa!+0Qa>Ic7lI{Sw5oLMyeX+bf_!KV6$BsWN)bh8MPP<udvbqs>Zp9*CteZ=!H9GnxO
+53Pr=dzWyciXK7CK=<)oh8pJZ1I$0nRkVx5dJU_B(|iP(Og~-mvxz_7Sl{U9)_l5^Pfw*x=T*DKQ3Y;TtJILvMQu_&(56mIkfBv-
+ivW0_E3%cn_N7vsJ__wL-AX<6BEf@|P<3!IZ*vW0t*L+r@~!ns>bh%~od*k87@B7Xij4K*1uSDL9~kNb`G6_|I6-
+Yl!a?Qzyxdf$snGVYlGowqLTlP2@pqebTB%PzAy%O+XuJ;D4$uhm0bqVQl3LX__~pZVAE7Te!k^O5rnTjtDfP_6B>Sc_0bvwpIm8
+1d(N0bvPq5^`PK{NT)P@ikkRIt&iFATT@0>bu&LAx9gaPu9wbmuU%45=MY;Ry`H-MuAJ`+y@n1!2kcqkx4144_mTPy}T^n5-
+e_ta8r$|zTY6Lw+ABft<nJCb-Ib#>#yDF{KJ4_r-I>~XPIDE7J7*NY|anVg|OZgG>h-U}-
+l8b5$H*(oqR<W|vqO`HlOt>w&@V>0xmbr7!+Y_VAaJkekfX^BHX#VOfTmUbj&j(RimGSJ*%x#H=Tga8(6tn5;<xg+ZwHSHU9fWif
+~Cz5VJqd#|o%?1ulHk}=zl&~`)WQa<2)q1iBVEy?xpslX9ENemLz95$%Tc8OjqegXDFQy=Bi)RO?SFh&>qT&|kHCNkv%>-
+&+^Qq+eJHR-mzv2M%T|dCwRIg+{n~+hF7UvK=ib=?x8fXC?E`!y08d%>^ihREjr^@thW#iBC@JQX?tzU-
+F9nRY?p$K;f9!#Kp@OT4N5;SLh!cM86X(c-mqd`ljKxni?EaPE!L#<y9fz_jJ6OXDMZ!SVd^Halu{}7)xGfJ`V?TuP-g`#v5-G(-
+-_LQD2il|!hWMGlg9|<1qS2l95M*{c}0iI&_cSwYfFe22?pWN)4URPW5j$CtGXrPBX{CHt4kl$9WIil8aJs?2Ep0m2X^hznf6=>=
+_Wrl`C!dj|ft?9UZU@$QEaEUTMMY8Rn8QAIfS%`62*T=FBGWb3~I(vYbKP0M2tBsF)ZIq<)@hr+8d-
+NFkb$UKOSAY=)5CX^RHE7qPbfeA4aN!e|MlL+YM-Q-aj(doY-F`<@P<?Yf-csR`cGE*bA0Y56F--lDQp<mV|40&=MOfG>j!{_OHm
+omIhx)*D(3o(Gl<0JbCE!Hhfrk&|51)Q`s4%!~7U#_TN_vRX(isYhT@>NvH3h=DMe23D;zPH98(tq;TvuOjR5+au9aV5#ucOcX$Z
+Tv>)yh1W3;@{_bMt&{4K+*BQt!v@Q5!@Ks$@2|a)B1%d7aneK()gIh=b}r0q(RVB#z&$D_E%}Pq9ZJbf~hgrsWsvHlJ0w0EO#IC|
+a!sVKfI=;frb>N_g>%K=UJA(JNv{_U+T|f&mmHK5is5^cY}MRmK)$uA`9NtE$?TPq<UJMfG(Ym$-
+?bY+5e&kU;Cmi4yJN*&%Pc<+jK+JgVtAzRr^NcHbw(ji*Uukz)pEIzpOu2PPTOw2)IZCAM5z3!iq5Tnna$F4mPK&ltrO@Y`m+<})
+fX)U>ueLPw84?&|0u`zitL?LmMc`1C#2W{T8zs6whkM_t|{_@`ov7U~M7EH@7weh9?{JR2-
+pY|=ipB2Hd6cruGqu7x|_r=6%t5b`a;-
+lD;9*p{)KC4T&85=c>|*p<Q!r6ZEJwxkjoeO23nUFFNVi@(G9!wN`#zp(IBMGC?Owe_CDfukNw;?xf6gbdoVvOGmqvo4r`CpZ8h1
+rc0<m6nN>fUwderrpHlbsJ)p(SIVq&_+`0eMn0{3_^R1jf)^RokK}h9xk(il+d8~CX>94Loi#ZS5Bfm*oD<rcPCm~UAe=Ye!B=Ht
+0Z~3!YlFPee3ACJ4f`~e{IBm^@i_g?wm;|3=q2o{4=?OzTH|xU`6I2sjAPU0b>_-
+DRN5R6#Kor9WuFYRWp<;FdVU2FPHdSy(ySUmni{T9~3}#4c_3IBlfg5ISRWP;h>&+EfD8Q|ADX;lkM8A7nJV?>*V43ZWW>>PDps%
+GJZYZE{_IWsOtNIWqAsZ?GCCYK5iCJ>yXvJquKKM*7`5YzcJVDk@qMWd|hU}`dA(sB;{Uw<TYyMic+8YC7$+3vW|J0cT>bouYxl$
+iNl~Rba1rX0__Om?&-
+8mU(i1ttdY=(WAurm(3E>Rz3;Be6nD6jTc}Dl>uDWb=P)EG)g)~T*Q%^?n{vS*>k?J>3%jAE6nniLnT?4F=Plb>%kEB*)h~#w(av
+4F$x<R;sKUF{M{s#OD(ZHGYNnMDspHUESx*D@#u$Q#U<4>5D4wE?4TCmt<ZEwm1Go}~4yq#5Hqw)F-
+c`^(Npi7Dc__t{i`<G@92JCtlm)DLl4jY?>;8-fNXAit<-
+>hgmYTt+#MtDT9T`=6v;oyjauq?Zv_r)h?a?tz4gmPwGMMsEaVYg|@s(-
+4t|q`ukTJ9vF252Np8GG7oTdbHObYXueQTwJBVzMCjX;?<fp*X_sS#HV6cX>>CC6UrC{fn$-Tc(j7R0Gb-Zb1xDst10G-
++mRu0x_n!S;L1noWK&Dl?jq;51T8Cvn!PQbI;Ki|(TmGD0n6R8m9wN(<?j%Gszcj_cY3QbR@+dWeZUub=Pbw%Yt{1AoF|e}3@!?E
+T3nie@m)wM7&5GF;nixUIwDlYJM1vqXLNQA9x20XpwN(oN7lKM`a)VOzbL9n`8f@;Tv8HXI5=FOFSw5!4YDhW0wT$=Cjqvi~;8?|
+@sF>=8bStO-JcMfhxDK1=Bj)<8dry(J4yt0PMj`BYhuKRIcfWVU8Y{V}k9V8oJw`YFlX4G9B|aDN(9`^zY(DUlZXHZwBv{uNzu8R
+#^+f&Kj-4eR3M_}yv4dVh*G@-EV02kEurx(DNIO&sCE_B}M#MKGDxA-
+dU7Ux3ecX@x-!-yD4Sc!6QJb`PDbtwR^q1&c-)_1AX~zQPB2MseAPH4G%iP$#qk4>?*Xoy19)4zF+EYq-QXJ6PQz!Zu4*s>N&>qz
+mEhnPn7>7pC;N36cz&UvsRjgCB?_c=D|-
+BXIT7)4cR<9l?}VHuFEfTpf5xx6YPsZF{ysxYiFSR60yKn2dq|FOUC@sEAW%gM|7$21=Dbrcr{vVf8y0r}$})M(89N(H^Y<A4#HY
+lm_>qgE7Ljs&G^>O1U!cF^WUB$w8w+6vf`9b=W)(UE~s*r(p|`jL7DK1%G0Y0y|wB?B^MZm}kOvxY!Ka=*M2kF9A0T?)j4!3cn=r
+Q@Ey;!te_GOyb)Rz8I2#Z0Z=SI|R;n8!eY9hgzno1Y!et%&2sEzXVtkUUnFtB4Z};Y8+$91Y>9u{6^k-
+qNuSdo37>xv{gD6q?CjcF-!@ljcPhq-`3${HscWjnu;}F#Hkny7Bso#uNd`5-
+%7nwc+l{gmqGx6@$ADUOn(t&!rk4l$~BA%K!68xAOl`*c10p7*tsJV19=TEC=n@=iZi`iZEPBWS9pG1qc7-5qkZ-Dx`v<lTkKCL;
+crw%`xlGwOAP}sF}&YK+5|d&sMUAHf>W?MZ5Q^qz!V6gWgJXx)dxj6E11yl37c`svEW>Y(zFi8D^1EASqf^i#h9bJTmh6e6J&VgM
+M{{tCFG?M<8Yk@h?x4#^`LV@{fi09Ky_J{N(Cd{8KZx2dj9z<3N28qae-_KwMI{BZ5E^)KaE9oaj0|LgUc`PiNPFM?@kd|BnJ*G9
+j$KB@w!0|E8`N)7Ide;p}%$wBd25)Nfe(y{*Imn)1o#mw=|U#ijodMBuUYEk2-
+PwBX=YsVsxHk+!VMZ=im5lHiPXHI9WX2W?^cJ5P}TmW>4=x2F{Ru0J-
+0jpFNJ!ka^2AoCI4A19|{jAJ)<zH8J@adYy1`F07O0Z$vVfp<srNk*eamjI@R$U?AxFa@;ES`?|vIzNRKGLDbD$R10S4XPdbqnDi
+AuaD-=atn^=&r<&iRaD=7gBl~MKsqqm3PrO)&Goj#Gm<&Ji$)DKNI-wgI5eC;{clXlEM`ai<QjllJOUTzu6;v-
+Uce!K~0S^@b!zkxn_$PNAVz3CIx^Ad`(3}Hq@6u>85`+cF6}ZB%1hMZ3;awMvW-T8*!DM)jlPRA$e4kd+@6zF-
+<sXuD$o6_|Ql7P^RNQjusNQYU$6=Q(1@r~Oy1J;C`-
+d$!j<7B`hP{U4cpi1s@1c0_cJL%}*msaVK=R_M@Bx#}IqEyYy2cRkHewxS@_L9Mb%dqGS0v=3Q<efX;1eTe){|VTn`pE&sqZv!_6
+w)78Fb8ux}Mxz1DMyhH#Cfoz)(XQCexD~0?!^al?lP{(z+#G6ksaQw?2L$%%lJUi9Vw9nILMI?=_49Dk1sUae-
+|QR7M1eiQOP;cv6?NB*Rte9Dmd?xyp|m5WfNuxQ>8^;uL?tXS+PjBlgUT^=R*#^>Y0$%^A0)%@eLu6ak*iy7|V5$lFg-
+1zN1yIi$RdX#d#S?Gb&OYa#{(!@E<YGZGQhjAg`^_XB?7;6)=FeqW2n7y%N;n-tWEy%HFq!8=<c8cb6f#KkZSg+gxX-
+C#UN6HWwBK;stl2?aa$7)+-W0jb0evGAdAKcKAFr4}sglrBj@ojXvC;RDKWGS~--
+*mRl;7U;Uh;g2LI98bn*qb<|v39BJl1`nYds-Hy^zsL>9li63d&d6ZT;R|e0k&PxxqZI|!x){wW8X>0;0h1<l<0K67hGaZxyL^Bm
+3&3GRgy7`>F7A?iM(E?A5bK_tkvf(*ec6I8TB#PkfXi1i^3;slMesnSRxP_CtehNueSrxEO||+y&(GI#7tM$Tb^I3d)I<E}_1g}G
+sRJuUV>YydEhAP5;F-~XY}exnnSf1}VSw?v-
+{<5$6cc57ZWN>qOL!Hp%G;xG9}(|mtiz@45_i;g+>Q+a6z32OQjLZUvCelyVMngz4$Kt<I{P8niv6gWSa$EeES}Hd;AiYVL%+nGm
+>2wnSqv&>s%(RVCCM?;EZ*3Ac>@V^I!f?~61FH^b6mmN!ie~tqlu3!aRyfC6H$B_EPg5{g^_xy8LS9;YHF8fUy+%deW?{tOhQCG{
+_vqDmtjRZ5?KS(rJQT~g6?W~<j=sZ(?OM?cK+%3A3!=aT#XvXF`~+FAue`wjLLj7^AhXR(IPFkI5fMze0O$n!VTmZ!EDg#m_wYNe
+Y394ED6>keke6*`*It%(e9Qmv3ELCP`#TR4Y&bC7jpc%fsvN#k7Du36IOeB{O)hq0<SAqbc(p8`^+YCeG2Ap$?12I7u8_yUq54nd
+JV<~#%;`nTF^YS7W+}mO?qaN&&MCXSf5Y6;I$TM11dD3+Kgp)Kg#H$8*!QP?EH=z7!hCla`O9?_37mACwP&ih6jGWN?aaZ(GfS?3
+2_0C_&$6N92X~77yn=+!?yp=4WEX~aFW$Db13QL7j)@Ni66TAReMdFC<*V4;d`BO%{LNRMopB_?Up2=-
+Gs>9b}MS1{O_+H@xn?i{Baj;%qeLK)+f-^a1N-
+awL5e?i$EjmaCjXQG%booYO^I1{zw06nk7)}C3|aY8xZ@0Kcj!bAS&Ki1sMOtx^3<w<T}Oz(}gy)CF00L-
+XA{_YH7zANazc5D@$j>!KX9E*fQ3(E=?G1wg6>uCbY-
+?ovBFBrP)5V1HsJa%Xl0ttvL&cwNjUqeId|Mu*3`Q^J|72cz<rN%8fg0>ERj}(|dcQ1P*tjIk~uVsyi@Rp{!KDi}eM|A>lPkR@6W
+fNGN<@f8Q{u0xAs%v0)4_s(G+%5|ltDV$UlmKv?!kiJI?DAqHt1mpT(%cknYjDOm{sf{Jk@gt|7h>i(r1$h)V4Qa$9ggMuDY>I<3
+2K*zDIzS9xPu;3M26GPe2`sKdX4rxOv<}R^$W7q0NKYTN|Gq@>@$&6-
+TnjdA$G7jZZ?i`&rBMx6OXa?8a3IKAE!!%A`=@jbGRv{ZX_2JTQ((Caj8HTB7v)E7xFcIEe!fq~!oGt3KBatnv#<A=VXloNZtPLu
+urY;ssgR0?V_hR#_!JiAh0TKKL3f61vfl*vV3e(h%_=>$W52A4w&c?x*5*d(rrl6+^28PK`W=o6*^5{@gcYtp$qiIO9;_K|pO3<4
+?a3#b<W{lq65%bF<{iIyl=gc5;F%~Z|1gu7PQ^_>^$T@mW@U(*#1qw9S%0f>TzP4=PZR7i0TuR)-
+u6>WUHEDMI#<47PgxTWlBhQu9mT`Pb^^9^7Gx<S6X!>}GUO4m+<{|z8L=O=y!)?Qg>1zz%HG-
+*Raf4l5))G45R`)5q$n(PTqJc=BMbIE0DS4C`i<<#4!59J(9Eg^38$9q1BeX-
+M$J!0Y<$Jz)l*&6G5kRPGh;`#FzPm5Cn`4uT8~C{;s=>Jk_Z{e|X^7XK)QmQ8VvB^}Klt#zVSV@v|D$Ks#+)~p0Y@erT2n9sk^7o
+K{P6M1ZzmV;&%WV>Xz}aw+11B0?f2Jnbl8~wW9$#9w0K8r60C3&$V+~dy8*8p;B0a4)4ZO<k0;#p=*wU0&U}d_-J`F{)ZM@-
+JK&qx{R`-
+!!6hkPk)omrQ^P}?Eb#;_+qE4d{DJrrjn#HgF>ISLt@1JVb+=k=N1Hg+y2JUtkb`iwU>VKVp*pqyK5bZkpm9rUu4Vxb-dIkb_FXV
+e?cb+$vX&wc@a!dgJrMSQB#lSFD3N~m_8c%@4G_1eV8Ome+Rk~Y@*Zir9Cp>rgZ6HV0jvy*@kqo7HvvR6ecsB`eUfH*sD-
+$@>q%F$j8hmDZ(1rgJgRoHKmoE+(~*ICGsZ$<h)ww^n#VlhDJ0)(?MC`Ht|c7#B-
+e8?8gDeB)5;2te{wi*l!c&;#byM9YJ@>HVN8rbR7GasTwK>HR>W@6$pl)MRS^X83{pxZ>BMIdC$w(oZZk!Z^w)juhJ(7oEnfC=^G
+X4Hp%ClvbtS$^BnTi`u~e2aUG%@PTsD`nW=<kJUu;dNqs#P2_sOay)VgbE_`0c^)r%1}$-
+rtRC^kV5hfBRG>U*Y>7@dTgt6LjUsmnCgS+tJQ#fTtKi=xdI*nOu!0e^X*BYB=eJB6;>h!O$>xiT6Mm=2X<zm~RSy&V}Egh_J+gi
+^Skjns)m!m1nXqTrr>IBuIa6$Ux*<MvT;zOBN1(F@Y4;zM<fJoo{t!jw_rCO0t`7)vP#zU|7HvY}mQdy6Qur>nV4s3cj^IGP)o1G
+H<zxgLI_gT}ZR6x6m$cJN~!j9Q&2TH_S)$|i2^4=}vMdND-zAoNAy9~vbWql!9Y-*C(EMjWb6NoQ*BE<RrUQp2BUvJmG4F-
+*?#dFP7_XE1)XgPTKaW@y&xFu^f1thl<RHKrH}9MNjAlk26mVv#C3BGVf>csqIaCV?@^OCfY3c|gF%WY|z;FEQjBTfurU_;|NYu^
+=MImq?LrA0;LOb9pUNQ{=8u)m+GfTsd#azH(~D&6pR!QW!n>?7eiTR2%9I1-
+&B$XoD3d%^7XPtku#WZVMHWO^a&uRUDtHHUg2e*EV46s!bndHRB2Uy!1WCMDQB##TEE~Fz-hz`?5i4aX>V}v(;0Tu?NXoP>zbwe7
+;tvIOd~Jj-f568F-}={kp41R*}0$Qf;J46Ry*=xVEfBojm}g52$!b-R#H;p(uP3N8CrUFkmg&Bm8;-
+nJ|?=FSeUFv$+wp2I8EOHr21xrdkrEF6?;d<TW)IsIi7H7R)BZJKym51wGEEGelrtB6!+kR?rd?Af-g-aJSWZCYZsb?{xBUfg8YY
+yi1?xqqT8s={=zLT-4KugDqy77dM)r>z(g%1i&SI`@zucA2ijz&R@leN5&|lRmRq0ma&%jdSo1sXe^Ai_BDXira^+$H3-
+F@g~m<<0(_xOw}Rntg}YW0M|91fcXI1zVriAmMbGq&4p!njWr$EeJYlucnqk=+8TU{5E(NK}fJ4P{nD1%DO%n>mi{Ic@)eD+(({X
+}5(?p_pCF4YJP2Hbgz@B8PO>~K~3=aqz$L)!q_sWW@2hEF$f{)Y97&$IoL_X4W3dJZ&A{OR%=$Zi-
+rgmUzTSi3_APq2SRx*Y)yO&ko;Jr!1^u#)-zWlYfXP1}OhmXIVk_^T?a8mieM)lGVN@G7TOO-BR2&J4HbXqtnNDZx)EG&?WkR5OI
+JI{G>b65-^Gic$UfI_7$IDW<Al*Pyk^T=A(^QyLQfh3IW&Wj?6zKVd<4q@b=qvQ~sJ3aG6Rhrs3S93tifn%R5c`oy~-2#J-
+o>Nka51G?+jj>8`MpO0<z`{v3Avw}((4zPt*rZqwy8YL$SHvRG-4BBDCG>Zssmn^GWbxN9u6fW=cG@uRgvc`Y#-
+vQ5WlrRqU+P~V==osR18u$11?8<6;ujwc;R{MvLBCu4yDb&Vf{5j&nh@c(xg61#Stv-908eP#sG86hl)Ap->gNY12`PtYx~M-
+#^=?u8Pq#|-?ywV<e3ZiFhWBDx-
+5a^}HPuQP1Q8_XutacW=!#oP%#+f{?LJwwSknJTX7%~w<)t>M=ke8zWC|XIzp=6|V5d}kwYs5r8&c16kM?Wcee>|TgK=*(){`HA4
+FkJc4<^Gmcsw2KSqL<TWuOFSPh>gP`Ph*aqg72A`Ho;yjL2SvcROxrrJxyrL$_%-
+V~gZ{NU8=ap6l$46|_AJZmuynIC|i<<O)VT*SJ}U|HQMIyjpn3Jm#>jtr=$_m5YX4s)GNd6JmJ!T65A+*$!lXsS%>b{vFMTG3#}m
+ioj&N9+gh&i2R*TtrsGM4b_b7N!(hh(<}i04EUZgC=RYuzU9-
+TBm`};1b6CH#Ll*|e4mk1f^M6{x5M}rfE(JSPJ1HhMI{)1U0!Vthq^mOs`KR?-
++9)KCqqH6zsrQsYT*;ikCtq4pP>z*$TQj$on$g!ojiq%Z8vgC#DLebaNQWfb;jo}PJ?@c#umCXQ@dgJpZH<@-
+=dy|n+N(r&q_*q^g#X=;l1z+PrJ$ycwodN=0h4PM&2drA=It8WB564MZ8<N10q0$IQnBR5|Hw~(Lh9%vWlHaUNRuV)g>`ZMl8|`Z
+6D|b@B2_GWmjTG)iCni@s+;{8s5!pTlL-
+3^E7O$LkuE!E_DLAHw>j<zED;H$LkuDB%Zu6Qri^wnc&LvvUtSyF&<3~JT<Hr_#hM+|71i<*~Ehst`*=NTusl}NIge*4NOI6BNd$
+uD>@sg=xkWg!4H~ohkmrniZ+)jl~y??q!8Mu$jW(3<Q60=&%;n&)Bb`CSeYCGyt4Be3d#B;eiSX0fhwnP`7f00+`pj=gw#g-
+W(N`{NZ*wly(%}l60zg*Kw~*jzypnWps^ZgECvdApz+TJqIU~$E>6M>xsqN4_3Hs;uB2aM@#~?UUoKAKn5<bT=$(2deU*1g<-
+j<#UcI8b9~hgCBRMlTAKI9O#l}m}eaev0ux!p7EYcZoagvm#RHo^Hz4?uL5fT5CZJ!|*v7mTH5tVsRKmb1ZMnP_Xro|TU#E*_NQ0
+RE0vIS%F1rK%#9W1uk@*jAPX?jk#DqU>zkY{IHMWVbmxznvdYlJ?|dwSCgy1e*@-
+zHxI5GcLVp#ftxEPACw!=kr2aLHJdU??Dkyt}R@=CuBssCV9@t4xfM|Ni&JNh0zbUQ?g0?$?aWj6oCth%Po)_i&afmEz;No%&7HC
+9!UsV!jY^gaKphB((B3!_2>M<YEmjqgq6G#)|9go-~YBy$TFiw0wzwZ&-
+f_gnO;sxadn%w05JSUpG{PKhTfe;p9lP|6nM(K>UZ;=&}%Jhh^FpwlTR~mlL;RRu|s4WB$-
+`r#fVhA}*!94Fa~ZHo*#)xB({l+q;82<?lqnHWk24(N;`vN@4JRf_jk>gKp$et}aqjDN}Mw{PLZ)_~vx!OTDgTJRnf_`ScHR;9nE
+)8fSmY`V?DK42S<)<?k_L0u)m?vNFIb-9PNez<2be?Q|U}$&aAFv-OK>6PY5rL7j4{Obm#@5vcK`7?dljm$O;r5Qvka0$`#>zuVY
+b3<7d<hdUoGFb3pS#xiVohB9o+kqnIHG0?>rx*n%Lr3)K*cZ+Vx5Hq5r*?rORIK_S_HH22;(fZ3@L>2r)$+gwk79&!6Pa3vi*&;q
+e{B%5?rTlznvtG}CS{)QV;s`TY#u;9LgDQs|5jX7ljAB6{wvV@%_-
+zFqNgNEO01S(?+?+^y!zrXWV>Bg0cG^A<Ph)8M)6__uLUY32aQt*i$1;EqOFF8gPqS*tY3UuSsYs}L`=RQzb*Mmmax=Uxs+ujR*@
+BuaxLK<_8AMSbCrtI!C@U9F#OJB`lp=<U+MHiS%+2-
+Hn$ep~dh|c8m~i7{`ZU=9!CDhVCf(}siW5G{1MIkuTydMMO}+8;FPmS=A^y}=jwQ3Uwvo$xG2^7+oFn{6CXweYfJ}gxA2!N!!6$;
+QiP2T}T3i9iE^l)>nm(>XGBnPsGtft7wjm~<6EnYr1Z9a}%P*-T36NyXZYPIP!EHNkSL+LN+!SZB+pt~;Ug}cLAfmR6Q~K_-
+H)NdIxAeS4))_wB6;qN>N;0pXAMhuOIGTjEp5(5rCAsrB$sPV?F-
+FQCY8LpqI9(iV;(Oun1sz0_N;~ag+0$quygs=(rf4Sn`EeW>t~%Q?58^W?h4f~5qG{rUed$pYeq=mMVxR#Ory@49Q@Blt_mOk!0Z
+3N9Zjcq;PZg>J-ZE+31~s1z&UBtBD^{8xzvVB?i-
+gE9O;M^M#bmV|+}1oepM5wbJHSC#HDCz(4C}kjK5T7Q=;(JigBB&z>X2duObL@<Z}44`lzr`z(JfB8rvBpl=B?|D-ft!{?V<6i-
+znI1ewd)A3j!EM;|Wy0I!kfhAGGg((7yjcoR>PO1QWYLW1rjC68Mu=k>Rytr^gsBp7cq_;QasGT`nyEMpwY<iBFN%zp9gpB;7_wg
+*4rXpib@`H#Fr=^W`|QL@-
+Fo3XDpSz8Yn1NX5>u@j)NHNo1EuDiGr~xy0?LahvA2t?Jpbc^dY7m2&(7x{|DaPA}BTyFfI+fpyPYOVm3u*m&FH@FuAQ^Bd|$Xu6
+k?CV7O3JnV}1qfnZbBmFQhe+eymr?;x|5R|eQB8OA?ID_65f$`rdxgInWiL{N^pdodaj}x+mi8gN76&KTct|>kNPvV3?*U;<rf}s
+tA8G)N>HZtQ)3_k`|^9R|#@QjqtxWsPIN`{6l+_1u8roLwtcfe=|<7J)abt65~!pPU8>)3l48l48K2<wmtOVA(yV3>H2D9fir675
+<AIxhZ{2T*Fe;=U*dL}5~m>AnGS;DXV-soPWY?`13eu8Q*HBMp<%3uB3}TeAMp`w;~-
+$qm6Tp*8o4R!&WX;>6G!>Wt=<qu`Q@llP)4UtG&~nK(&}FdMwUAnW2#(18MOw_R1f3W*w`QSQ2fEHGuIo(!wGZpKE_SFb=#&b!P+
+kHQ^d7;1N1ssU}Q#U|M!R=n`5(=o4sv^4XqbhQZUY=-
++eUc<pwv*7b<JjFaRes2zdYf4&Ok*+O;JM(uC)PF3BG5mY=E#t_qSrz5@w&X6H<hXlCx}MMpy)Ld*p@HAZTNnq!mb^V*?uri2G60
+35KkE7WresWbod-N9;fMlgYT8(}_g_DM#tY3}w?Ybb`)&42*OFRAZ?oE;m)E~yT999F{t4^`f8p!V;1~9IXs!cY-0Ev<Q0VK^-
+>pCA*S}I+2KHzD`71*Es|GDzsD&yNGW6>W2Il|zs`V>WrMv&soC9TZ2ugFJ+s|zcjJ>N!K;y}cY&BlHVio)9wUlnDiLqK6xms)up
+uWu2ImJuW$Pmj=ck%86PDsHm!qY^^*&EDVUPS4;v(InOtVhHP)nl|^l#4Cj6(`@O`Ar$#-
+HI4IqhBKkuTzxDT30=zD;4Zkrbz4k$%m8UtCRP?7_|BJ;_PoHUog@Okzc}z8mH}Qeh~Bp=2w9VgS~!jUExb8ag^T|^cFfE3QMgwc
+wfF{4y9uU1!J?tDVFrsEn0Yt=g7eT7V<_9MJPh@`Rwl}*1Jz<mnRp$>>rhXF{y$KNl*gz+f=E4WU_J=6ii<1p5PW}<q%1<?xElwy
+Z9a7T!e?1Kj;gnbN6O^5Z6>I2#?=bt^OeI;U0~Ctv-g%-cynK#U?NVGM(2ET!5B)p3X}gra{ruMjJyxR}<+xN7qa-HFNqjs?s+#9
+6&XJ1g!g0Ec~mOsK5p-
+@?LZZx59VQc+fv@+gUDr<t4=XV0nkR`pVZR@tSE}Tu(f*zC+*NNq2(s>sm|!U;K3|?nU89EPu$J*_MppCltm#*LiVUid>*KEq)oV
+BjV^ZB8T)*JN&ujpIaHAMv_ch0d9=UQkpxaEHMGUJJ8EU)vmg=0YH*HiW3QcM;uRak<bR^cePB^&z>wEM#N+n;c`lWfm_>L0lqf8
+bIB^OtLfl?Lh6`Tq$f5Hix|9H+z|PE_iY-zUV}V(1=f3fadG?`=8W;Hr2h+Sshg<oBKzm}cAj~sdmN-_@tI%-vwV7z(dCLH-QSki
+*7W<`L%dQZdZCwe1ele!%B_)GCk(;O4HC?1o8Unh-
+;r>a4m~YHSIRG1qpS5Y70K7@UsF<0YITBLJQUeIK+@8;!gG%3r#Yzb{#|etra;a%fP)Faq!5&K6MiDyI@$|O+h_+!8k{mwb<x^4V
+S_$s30p2-zhA&2bn<8$F{)3x3TdX~n8&&ksl^snLcY)bG5@-4h_}iQsZW&%c9!Xp*0O-2tU1?ZxV{^W=k{fOX-
+?f=z{>~uAyP&j@TIfLgIVFYM5iSfk`h?!GG!x9E$HtsjGI{g+G=`mZrO0+v#O-
+mM_ds@3eeeI&AG_u=?iVYUGjN$q_Jni>DKrw$TU2w!|6!|upkAF;4hr^qlz@{g_n2kH23T@JAw9rkZ{M+?8HVUI_I#vPCF}ejydM
+V6Li>7ZL~;D$c)QvTPn`5ExxID=;`ZLID_ly>jfI4hRPpcOy4kkArbB8XGa>L9T`~FGc$L)GEtW2cB;-
+?oM)@XJ|}%Wu_3;i2UYsryt!AU`*!6aW7lcw1QVug!s)=$&uEtQKj^$hyFOjNg{Q#J@cyef8o1I&#eXQ)hB83)6`V>G7}(_e5$f8
+pk)5SLZ@Z8hp-Y!?%<AV5V_twgoJ#G+xr50iHY&CS!@5+OTm2$V(UuLTQyF<_`@TH6`E6a@?hDiW>JjC-
+FYaB4w-edK74PeXmlWBx^RsU!7d0M*f(Kt=2T1Th04FE-UUf`IYUg2_O}y0j%IdHqR`&*O>2fc+qHie=@KFV0_WD)F#1_Xs)#$GB
+j+1SlkE!UfL!Vq<9&Y(HjJjy(mO3$Xa=i-
+?){e=G>pS|Y*cy~b>>QAzUK6OL;}HgmB$$Klgm3d$*Gkhyp0cy8&;xr+&e{sMJy$a{mS}kqKl~NOP!!+9>ZBXcbCu1R!p__hV!Zx
+Ouw2nYyP}f{^qLtC@d#M8Qx3Hw6~38#U7&5T1dGu6bn@Yfvfkr@JOs;I2eXx^#}{}pOFhRdELK2o7N%;aF{rbGt>N>{-
+FmXHY|I;DMH!Y*JV_SEb*g_AY%IL-flq?FEN;$%NoZ~3JJ6@eC`Yy4;;nP5MRvRhQ`-U{YikzG7a75X=7nDf%6K{tsVKo$UE_(-
+0ZtfjHMHvCKy<60O2`i7)bwp>Zo)P4$9-mrj@-
+cQ61C}!lhPpk$LP(M)Y1{z9{)1ERrT;pdV70vd1a|QoV(~vvG#&vLU(v3LV(B|5z!6r^4FAFOnXu<#7I>cDJh`upAJ0v6H`#27_@
+15@wa#L&pNT6gnKgTH=9k<V5V#3iR3aWJEGS$%r;$Dys@R-
+EwLLTtIsL`Bw&VUJ*|&?SA<lGRfbnArG)yG$<RcYHC6KXWKY@H=nV#M%vTHZ`<~<r4zB%z9X}WuIn(f+Bt|+VIQJ~$AhUzfb$ehs
+@`BN>q<}^UeqNKz>O1a#%By-qt7YUFGp`VK-HLAM29uHPpj}msUi2`ixGtJkk(o-(Oloc4t?Exu=b-
+pji|a#9bq%}Wx<~iJ&|7ic=G3hC)nj)79HtL~bi1BV*d5Y`U3L9`mVh>-E*upT5hDW47=njIv<xfCr6ZcVGhWtf-ayjaUD`3Fq`i
+JRJAVK1%WsZ@Ji5Klc*_CScsk-
+_(bFhJhmkYG69nDz%G05jZ*~CvhDg4mG0@36bF@@V6>|)oY`dXJibkM<Tn$vVmn4WVwqcuQ;p*fu$|}1d3va2Tzn%O86M9vTT*|q
+;vlbpHMTa8~{b8YV8*cH7Dn8sj2L5Azbw;3&XA#U{G@@LYungQyQ|r85%0J7@VP0r1UhPuRL47A20!7$D!_X)p3xbi6wKDzabNa=
+28P)O0<-
+6nalSV$$roJCZ#l*0cc{TS!vD%TBGf&L;ljf8OPGDXopw=>%PGg&Mls+36N*zilE~B0?^cN|8&r)8TkkcezPm$Raq27ao!ruAtej
+rjqhQL=q4M;}O6lo2Owcqdy8fs6U*VpF(ry=|gboF(hlKyGE)&BxJ_<Z*D^5pH;tE;mw$QJTz_aZr92y0C?;hHp0NlesMQ1l{nFp
+T1_4#-IapEVev>fafQC-?RIS))m8!hoRu6i3;q_wHqx(%n}wy<-
+l^J(hPfy`<y%6)yx!LgPx~9@bHbw%h#u2e5HaCXHxu!zww()&?{+-(KhY3r|xwXhYTtr<C4BuZCx`VyytZT&t%-
+hhNW&^&U#SA*B{;rP!N52)$lQdv<w#{O&|#i_UXwq5`T_3Tc=^;SWx+=eX@kbnINb!9KxR;eZ)P&@1nL?noml9ccSSh;nOX(y5h6
+*IFk1S{ZxTO4%2LSL<gY3h&MI2OQsKxW2mX5t0lh?4jI76um}^j)}##s%V!Q#IK?I8EUGsP#x{_{*<-}$vE-
+G2bEb}y<9|O!>dMfRe<8bPEr2L{{2V+WcT@|yu3@$o?zSG_}!DT_~PC1r}NWe45YpniY_X-9TDB$D}{H(_ofeFzpf#a1yfr-
+KL%!s20{#`s5&wC-Jd8#=F1d{fi?Kr1T(hg-KUddiaY4|KZyl7D)x3M?8b#yo0h-
+N6w=!}0d%~Y7?JTHH9f!tqo5A||G?KRbyWLu^36hf28W~=Ni>IA5=mh*K$CjOnBLukTi@+eqa?Qx>{)4bzAPA#4t}N^4ovUI-
+Z5lG=z@iRUmH|m2ZkB7{6??pbKV3E1P<nMv1u{*D9Y(Mf`=diDUZkDD0b3i7;bF0GA)UEb)!1TqST2~CtTl0NxbH)8CYxd;o|r+n
+W;K1Dg*+oXcf#uhg9U8q+VsK%`3DRj{X$3mw!4NOuKPpQPRr;{k=W8LOoy=yZWU*`8j>HiIWV@?!b*u+0U(5bWd9rJ9z&j$VSkSX
+`Wz4zDaPR*?6B`Pj5t`mwE1e7cRZ&6M1wJV7jk(?qrV{hLYe5M4g8Oj)geT&)%k_M93;wE_1#+i{XU+0sh$h4pn-
+?7lt8IsPx!Lvjhpk0qOweTKhliTK&3tILM{TE)&LIvIXq61MEE&8TOBs<|#E<$JyEWCHXk<H`0xjEuxg@GKH-
+ntljUH!QC`8W54_opJ*2deTR{rFo+i=G|5DmcX%_}%k}lZ^IVamqQnd9!jOC@ZPtFbAkTijZ#~?%JND|q{{ziH8-4
+"""
+exec(zlib.decompress(base64.b85decode("".join(D.split()))).decode(), globals())
+asyncio.run(main())
