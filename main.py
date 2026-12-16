@@ -1,18 +1,24 @@
 import asyncio
-# SPIRIT BARRAGE - FIRST PERSON (web build)  (pygame, touch + keyboard, with menus)
+# SPIRIT BARRAGE - FIRST PERSON  (pygame, touch + keyboard, with menus)
 # Android: install "Pydroid 3" -> Pip -> install "pygame" -> open this file -> Play.   Desktop: pip install pygame
 # Touch : drag left side = move | hold BARRAGE = punch | tap top numbers = swap stand | II = pause
 # Keys  : WASD/arrows move, SPACE punch, 1-8 stand, ESC pause/back, R reset
-import pygame, random, math, sys, os, json
+import pygame, random, math, sys, os, json, array
 
+try: pygame.mixer.pre_init(11025, -16, 1, 512)
+except Exception: pass
 pygame.init()
+MIX = pygame.mixer.get_init()
+if not MIX:
+    try: pygame.mixer.init(11025, -16, 1, 512); MIX = pygame.mixer.get_init()
+    except Exception: MIX = None
 W, H, F = 900, 500, 420
 ANDROID = bool(os.environ.get("ANDROID_ARGUMENT")) or hasattr(sys, "getandroidapilevel")
 try:    screen = pygame.display.set_mode((W, H))
 except Exception: screen = pygame.display.set_mode((W, H))
 pygame.display.set_caption("SPIRIT BARRAGE")
 clock = pygame.time.Clock()
-view = pygame.Surface((W, H)); glow = pygame.Surface((W, H), pygame.SRCALPHA)
+view = pygame.Surface((W, H)); glow = pygame.Surface((W, H), pygame.SRCALPHA); RED = pygame.Surface((W, H), pygame.SRCALPHA)
 SHOT = sys.argv[sys.argv.index("--shot") + 1:] if "--shot" in sys.argv else None
 R = pygame.Rect
 
@@ -43,14 +49,18 @@ def lerp(a, b, t): return a + (b - a) * t
 
 # Change any "cry" to your own battle cry!
 STANDS = [
-    dict(name="Iron Comet",   color=(80, 140, 255),  rate=3, dmg=1.0, cry="HAH",    desc="Balanced all-rounder", fist=.23),
-    dict(name="Crimson Gale", color=(255, 80, 80),   rate=2, dmg=.6,  cry="TATATA", desc="Blazing rapid fire",  fist=.20),
-    dict(name="Golden Dusk",  color=(255, 210, 60),  rate=5, dmg=2.2, cry="BAMBAM", desc="Slow, crushing hits", fist=.30, knock=2.0),
-    dict(name="Jade Tempest", color=(60, 220, 120),  rate=6, dmg=.7,  cry="WHAM",   desc="Fan of fists",        fist=.23, spread=True),
-    dict(name="Violet Echo",  color=(180, 100, 255), rate=3, dmg=.8,  cry="ZUZUZU", desc="Perfect aim",         fist=.22, homing=True),
-    dict(name="Frost Pulse",  color=(120, 240, 255), rate=4, dmg=.8,  cry="CHILL",  desc="Freezes the dummy",   fist=.22, freeze=True),
-    dict(name="Ember Rush",   color=(255, 150, 40),  rate=4, dmg=.7,  cry="BURN",   desc="Sets it on fire",     fist=.22, burn=True),
-    dict(name="Obsidian Ward",color=(170, 170, 190), rate=4, dmg=.8,  cry="GRAH",   desc="Huge knockback",      fist=.25, knock=3.0),
+    dict(name="Iron Comet",    color=(80, 140, 255),  rate=3, dmg=1.0, cry="HAH",    desc="Balanced all-rounder", fist=.23),
+    dict(name="Crimson Gale",  color=(255, 80, 80),   rate=2, dmg=.6,  cry="TATATA", desc="Blazing rapid fire",  fist=.20),
+    dict(name="Golden Dusk",   color=(255, 210, 60),  rate=5, dmg=2.2, cry="BAMBAM", desc="Slow, crushing hits", fist=.30, knock=2.0),
+    dict(name="Jade Tempest",  color=(60, 220, 120),  rate=6, dmg=.7,  cry="WHAM",   desc="Fan of fists",        fist=.23, spread=True),
+    dict(name="Violet Echo",   color=(180, 100, 255), rate=3, dmg=.8,  cry="ZUZUZU", desc="Perfect aim",         fist=.22, homing=True),
+    dict(name="Frost Pulse",   color=(120, 240, 255), rate=4, dmg=.8,  cry="CHILL",  desc="Freezes enemies",     fist=.22, freeze=True),
+    dict(name="Ember Rush",    color=(255, 150, 40),  rate=4, dmg=.7,  cry="BURN",   desc="Sets them on fire",   fist=.22, burn=True),
+    dict(name="Obsidian Ward", color=(170, 170, 190), rate=4, dmg=.8,  cry="GRAH",   desc="Blocks boss shots",   fist=.25, knock=3.0, guard=True),
+    dict(name="Neon Phantom",  color=(255, 90, 200),  rate=3, dmg=.9,  cry="ZAP",    desc="Critical hits",       fist=.22, crit=True),
+    dict(name="Terra Colossus",color=(180, 125, 70),  rate=4, dmg=1.4, cry="THUD",   desc="Takes half damage",   fist=.28, knock=2.0, armor=True),
+    dict(name="Mist Dancer",   color=(190, 245, 225), rate=3, dmg=.8,  cry="SWISH",  desc="Dodges 1 in 3 shots", fist=.21, phase=True),
+    dict(name="Venom Gnaw",    color=(170, 230, 50),  rate=3, dmg=.9,  cry="SKREE",  desc="Heals as you hit",    fist=.22, leech=True),
 ]
 for s in STANDS: s["dark"] = mix(s["color"], (0, 0, 0), .35); s.setdefault("knock", 1.0)
 GLOW = (255, 255, 230)
@@ -125,13 +135,30 @@ def build_model(i):
         fl = [(255, 200, 60), (255, 120, 20)]
         for k, x in enumerate((-.2, 0, .2)): spike((x, 2.55, 0), (x * 2, 1, -.1), .08, .45 + .25 * (k == 1), fl[k % 2])
         for x in (-.25, 0, .25): spike((x, 1.8, -.28), (x, .5, -1), .12, .8, fl[0 if x == 0 else 1])
-    else:
+    elif i == 7:
         for a in range(0, 360, 30):
             ball((.7 * math.cos(math.radians(a)) * .85, 1.5 + .7 * math.sin(math.radians(a)) * .85, 1.0), .09, arm)
         ell((0, 1.5, 1.0), (.55, .55, .1), arm); ball((0, 1.5, 1.12), .2, body)
         for s in (1, -1): spike((s * .6, 2.0, 0), (s * .8, 1, 0), .08, .35, arm); spike((s * .45, 2.05, 0), (s * .4, 1, 0), .06, .3, arm)
+    elif i == 8:
+        for s_ in (1, -1):
+            pts = [(s_ * .5, 2.6, 0), (s_ * .65, 2.4, 0), (s_ * .55, 2.3, 0), (s_ * .75, 2.05, 0)]
+            for a_, b_ in zip(pts, pts[1:]): chain(a_, b_, .04, .03, GLOW)
+        ell((0, 2.36, .2), (.19, .05, .05), GLOW); ell((0, 1.75, .27), (.12, .12, .04), GLOW); spike((0, 2.55, 0), (0, 1, 0), .06, .4, arm)
+    elif i == 9:
+        for s_ in (1, -1): ball((s_ * .62, 2.0, 0), .3, arm); ball((s_ * .7, 1.85, .05), .2, arm); ball((s_ * .31, 1.76, .72 + (0 if s_ == 1 else -.08)), .2, arm)
+        for x_, y_ in ((-.2, 1.9), (.2, 1.9), (0, 1.5)): ball((x_, y_, -.35), .22, arm)
+    elif i == 10:
+        for s_ in (1, -1):
+            pts = [(s_ * .3, 1.9, -.25), (s_ * .55, 1.6, -.5), (s_ * .7, 1.2, -.7), (s_ * .6, .8, -.95), (s_ * .75, .4, -1.1)]
+            for a_, b_ in zip(pts, pts[1:]): chain(a_, b_, .07, .04, GLOW)
+        ell((0, 2.62, 0), (.2, .04, .2), GLOW)
+    else:
+        for s_ in (1, -1): spike((s_ * .15, 2.5, 0), (s_ * .9, 1, .1), .07, .5, arm); spike((s_ * .6, 2.0, 0), (s_ * .8, .7, 0), .1, .5, arm)
+        for k_ in range(8): a_ = k_ * 2 * math.pi / 8; ball((.55 * math.cos(a_), 1.0, .55 * math.sin(a_)), .08, GLOW)
+        ell((0, 2.18, .2), (.14, .04, .04), GLOW)
     return P
-MODELS = [build_model(i) for i in range(8)]
+MODELS = [build_model(i) for i in range(len(STANDS))]
 
 def draw_model(surf, i, yaw, cx, cy, sc):
     c, s = math.cos(yaw), math.sin(yaw); L = []
@@ -142,55 +169,121 @@ def draw_model(surf, i, yaw, cx, cy, sc):
 
 # ---------- state ----------
 DZ, REACH, DHP = 6.5, 5.6, 500
-btns = [R(234 + i * 54, 40, 48, 44) for i in range(8)]
+btns = [R(216 + i * 39, 40, 36, 44) for i in range(12)]
 FIRE = (790, 390); FIRE_R = 80
-U = dict(mode="menu", sel=0, yaw=.5, frm="menu", flash=None, ft=0, best=0, parts=[[random.randint(0, W), random.randint(0, H), random.uniform(.3, 1.2), random.randint(2, 6)] for _ in range(40)])
+U = dict(mode="menu", sound=True, scores=[], sel=0, yaw=.5, frm="menu", flash=None, ft=0, best=0, parts=[[random.randint(0, W), random.randint(0, H), random.uniform(.3, 1.2), random.randint(2, 6)] for _ in range(40)])
 touches = {}
 try: SAVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spirit_save.json")
 except Exception: SAVE = "spirit_save.json"
 
 def reset(stand=0):
-    return dict(px=0.0, pz=3.5, yaw=0.0, ph=0.0, lock=False, stand=stand, t=0, ehp=DHP, a=0.0, av=0.0, flash=0, frozen=0, burn=0, broke=0, score=0,
+    return dict(px=0.0, pz=3.5, yaw=0.0, ph=0.0, lock=False, stand=stand, t=0, ehp=470, mhp=470, a=0.0, av=0.0, flash=0, frozen=0, burn=0, broke=0,
+                level=1, kills=0, boss=False, points=0, lvlstart=0, php=100, combo=0, ctimer=0, shots=[], btimer=0, dmgflash=0, msg=None, rec=False,
                 ptimer=0, gtimer=0, nextf=0, shake=0, ghosts=[], sparks=[], texts=[],
                 fists=[dict(p=None, side=-1, hit=False), dict(p=None, side=1, hit=False)])
 
 g = reset()
 def save():
     if SHOT: return
-    try: json.dump(dict(stand=g["stand"], best=U["best"]), open(SAVE, "w"))
+    try: json.dump(dict(stand=g["stand"], best=U["best"], scores=U["scores"], sound=U["sound"]), open(SAVE, "w"))
     except Exception: pass
+
 try:
-    d = json.load(open(SAVE)); g["stand"] = int(d.get("stand", 0)) % 8; U["best"] = int(d.get("best", 0))
+    d = json.load(open(SAVE)); g["stand"] = int(d.get("stand", 0)) % len(STANDS); U["best"] = int(d.get("best", 0))
+    U["scores"] = [list(r) for r in d.get("scores", [])][:5]; U["sound"] = bool(d.get("sound", True))
 except Exception: pass
+
+HPMUL = .03 if (SHOT and "fast" in SHOT) else 1.0
+SND = {}; CH = [None]
+def _mk(samples):
+    a = array.array("h", samples)
+    if MIX[2] == 2:
+        b = array.array("h")
+        for v in a: b.append(v); b.append(v)
+        a = b
+    return pygame.mixer.Sound(buffer=a.tobytes())
+def tone(dur, f0, f1, vol, noise=0.0, decay=2.0, wave="sq"):
+    fr = MIX[0]; n = max(1, int(fr * dur)); out = []; ph = 0.0
+    for i in range(n):
+        t = i / n; ph += (f0 + (f1 - f0) * t) / fr; x = ph % 1
+        v = (1.0 if x < .5 else -1.0) if wave == "sq" else 2 * x - 1
+        if noise: v = v * (1 - noise) + random.uniform(-1, 1) * noise
+        out.append(int(v * vol * 30000 * (1 - t) ** decay))
+    return out
+def music_samples(fr):
+    step = int(fr * 60 / 132 / 2); chords = [(220.0, 261.6, 329.6), (174.6, 220.0, 261.6), (130.8, 164.8, 196.0), (196.0, 246.9, 293.7)]
+    bass = [110.0, 87.3, 65.4, 98.0]; pat = (0, 1, 2, 1, 0, 1, 2, 2); nc = 4 if fr <= 22050 else 2; out = [0] * (step * 8 * nc)
+    for c in range(nc):
+        for k in range(8):
+            f = chords[c][pat[k]] * (2 if k in (3, 7) else 1); st = (c * 8 + k) * step; ph = 0.0
+            for i in range(step):
+                ph += f / fr; out[st + i] += int((1500 if ph % 1 < .5 else -1500) * (1 - i / step) ** 1.5)
+        for q in range(2):
+            f = bass[c]; st = (c * 8 + q * 4) * step; ph = 0.0; ln = step * 4
+            for i in range(ln):
+                ph += f / fr; out[st + i] += int((2 * (ph % 1) - 1) * 2600 * (1 - i / ln) ** .7)
+    return out
+def start_music():
+    try:
+        if U["sound"] and CH[0] and "music" in SND: CH[0].play(SND["music"], loops=-1)
+    except Exception: pass
+def init_sound():
+    if not MIX or MIX[1] != -16 or SND: return
+    try:
+        def add(name, samples, vol=1.0): sd = _mk(samples); sd.set_volume(vol); SND[name] = sd
+        add("hit", tone(.10, 220, 60, .7, .55, 2), .9); add("tick", tone(.035, 800, 500, .5, .2, 1.5), .22); add("click", tone(.05, 900, 700, .5, 0, 1), .35)
+        add("break", tone(.55, 140, 40, .8, .9, 1.3), .9); add("hurt", tone(.28, 240, 70, .7, .3, 1.2), .8); add("shot", tone(.22, 700, 200, .5, .1, 1.5), .4)
+        add("boss", tone(.6, 100, 45, .8, .2, 1), .9)
+        jg = []
+        for f in (523.3, 659.3, 784.0, 1046.5): jg += tone(.11, f, f, .55, 0, 1.2)
+        add("clear", jg, .7); add("music", music_samples(MIX[0]), .35); CH[0] = pygame.mixer.Channel(0); start_music()
+    except Exception: SND.clear()
+def snd(n):
+    if U["sound"] and n in SND:
+        try: SND[n].play()
+        except Exception: pass
+def toggle_sound():
+    U["sound"] = not U["sound"]
+    try:
+        if U["sound"]: start_music()
+        elif CH[0]: CH[0].stop()
+    except Exception: pass
+    save()
 
 def setmode(m): U["mode"] = m; touches.clear()
 
 def buttons():
-    m = U["mode"]
-    if m == "menu": return [(R(60, 150, 340, 70), "PLAY", "play", None), (R(60, 235, 340, 70), "SPIRITS", "stands", None), (R(60, 320, 340, 70), "HOW TO PLAY", "how", None)]
-    if m == "how": return [(R(360, 420, 180, 60), "BACK", "back", None)]
-    if m == "pause": return [(R(280, 140, 340, 70), "RESUME", "resume", None), (R(280, 225, 340, 70), "SPIRITS", "stands", None), (R(280, 310, 340, 70), "MAIN MENU", "menu", None)]
+    m = U["mode"]; sl = "SOUND: ON" if U["sound"] else "SOUND: OFF"
+    if m == "menu": return [(R(60, 160, 340, 56), "PLAY", "play", None), (R(60, 225, 340, 56), "SPIRITS", "stands", None), (R(60, 290, 340, 56), "SCORES", "scores", None), (R(60, 355, 340, 56), "HOW TO PLAY", "how", None), (R(60, 420, 200, 44), sl, "snd", None)]
+    if m in ("how", "scores"): return [(R(360, 420, 180, 60), "BACK", "back", None)]
+    if m == "pause": return [(R(280, 130, 340, 62), "RESUME", "resume", None), (R(280, 200, 340, 62), "SPIRITS", "stands", None), (R(280, 270, 340, 62), "MAIN MENU", "menu", None), (R(280, 340, 340, 50), sl, "snd", None)]
+    if m == "clear": return [(R(280, 250, 340, 64), "NEXT LEVEL", "nextlevel", None), (R(280, 325, 340, 64), "MAIN MENU", "menu", None)]
+    if m == "over": return [(R(280, 250, 340, 64), "RETRY", "retry", None), (R(280, 325, 340, 64), "MAIN MENU", "menu", None)]
     if m == "select":
-        L = [(R(20, 240, 80, 80), "<", "prev", None), (R(800, 240, 80, 80), ">", "next", None), (R(20, 430, 140, 60), "BACK", "back", None), (R(740, 430, 140, 60), "EQUIP", "equip", None)]
-        return L + [(R(int(450 + (i - 3.5) * 54 - 24), 436, 48, 48), str(i + 1), f"pick:{i}", STANDS[i]["color"]) for i in range(8)]
-    if m == "play": return [(R(10, 62, 64, 42), "II", "pause", None), (R(780, 36, 100, 40), "LOCK", "lock", None)] + [(btns[i], str(i + 1), f"stand:{i}", STANDS[i]["color"]) for i in range(8)]
+        L = [(R(80, 240, 70, 80), "<", "prev", None), (R(750, 240, 70, 80), ">", "next", None), (R(10, 430, 130, 60), "BACK", "back", None), (R(760, 430, 130, 60), "EQUIP", "equip", None)]
+        return L + [(R(int(450 + (i - 5.5) * 50 - 22), 436, 44, 48), str(i + 1), f"pick:{i}", STANDS[i]["color"]) for i in range(len(STANDS))]
+    if m == "play": return [(R(10, 62, 64, 42), "II", "pause", None), (R(780, 36, 100, 40), "LOCK", "lock", None)] + [(btns[i], str(i + 1), f"stand:{i}", STANDS[i]["color"]) for i in range(len(STANDS))]
     return []
 
 def do(a):
     global g
+    snd("click")
     if a == "play": lk = g["lock"]; g = reset(g["stand"]); g["lock"] = lk; setmode("play")
     elif a == "lock": g["lock"] = not g["lock"]
     elif a == "stands": U["frm"] = U["mode"]; U["sel"] = g["stand"]; setmode("select")
-    elif a == "how": setmode("how")
+    elif a in ("how", "scores"): setmode(a)
     elif a == "back": setmode(U["frm"] if U["mode"] == "select" else "menu")
     elif a == "resume": setmode("play")
-    elif a == "menu": save(); setmode("menu")
+    elif a == "menu": record(); save(); setmode("menu")
     elif a == "pause": setmode("pause")
-    elif a == "prev": U["sel"] = (U["sel"] - 1) % 8
-    elif a == "next": U["sel"] = (U["sel"] + 1) % 8
+    elif a == "snd": toggle_sound()
+    elif a == "prev": U["sel"] = (U["sel"] - 1) % len(STANDS)
+    elif a == "next": U["sel"] = (U["sel"] + 1) % len(STANDS)
     elif a.startswith("pick:"): U["sel"] = int(a[5:])
     elif a == "equip": g["stand"] = U["sel"]; save(); setmode(U["frm"])
     elif a.startswith("stand:"): g["stand"] = int(a[6:])
+    elif a == "nextlevel": g["level"] += 1; g["kills"] = 0; g["boss"] = False; g["php"] = 100; g["lvlstart"] = g["points"]; g["combo"] = 0; respawn(); setmode("play")
+    elif a == "retry": g["php"] = 100; g["points"] = g["lvlstart"]; g["kills"] = 0; g["boss"] = False; g["combo"] = 0; g["rec"] = False; respawn(); setmode("play")
 
 def press(i, x, y):
     for r, lab, a, c in buttons():
@@ -217,282 +310,13 @@ def aligned():
     Xd, Zd = dummy_pos(); return Zd > .8 and abs(Xd) < .55 * Zd + .5
 
 def torso_target():
-    Xd, Zd = dummy_pos(); a = g["a"]; return Xd, -.5 + .7 * math.cos(a), Zd + .7 * math.sin(a) - .52
+    Xd, Zd = dummy_pos(); a = g["a"]; k = 1.3 if g["boss"] else 1.0
+    return Xd, -.5 + .7 * k * math.cos(a), Zd + .7 * k * math.sin(a) - .52 * k
+
 def burst(x, y, z, col, n=10):
     sx, sy, _ = proj(x, y, z)
     for _ in range(n):
         ang = random.uniform(0, 6.28); sp = random.uniform(3, 11); g["sparks"].append([sx, sy, math.cos(ang) * sp, math.sin(ang) * sp, random.randint(8, 16), col])
-def smash(x, y, z):
-    g["broke"] = 1; g["av"] = .04; g["score"] += 1; g["shake"] = 14; U["best"] = max(U["best"], g["score"]); burst(x, y, z, (255, 255, 255), 40); save()
-def hit(dmg, x, y, z, col, big=False):
-    S = STANDS[g["stand"]]
-    if g["broke"]: return
-    g["ehp"] -= dmg * (1.3 if g["frozen"] > 0 else 1.0); g["av"] += .0085 * dmg * S["knock"] * (2 if big else 1); g["flash"] = 3
-    g["shake"] = max(g["shake"], 6 if big else 2) * (1.6 if S["knock"] > 1.5 and big else 1)
-    if S.get("freeze"): g["frozen"] = 70
-    if S.get("burn"): g["burn"] = 100
-    burst(x, y, z, col, 14 if big else 6)
-    if g["ehp"] <= 0: smash(x, y, z)
-
-def sim(S, fire, mx, mz):
-    global g
-    g["t"] += 1
-    c, sn = math.cos(g["yaw"]), math.sin(g["yaw"])
-    g["px"] += (sn * mz + c * mx) * .06; g["pz"] += (c * mz - sn * mx) * .06
-    wx, wz = dworld(); ex, ez = g["px"] - wx, g["pz"] - wz; dd = math.hypot(ex, ez)
-    if 0 < dd < 1.3: g["px"] = wx + ex / dd * 1.3; g["pz"] = wz + ez / dd * 1.3
-    rr = math.hypot(g["px"], g["pz"] - 4)
-    if rr > 8.5: g["px"] *= 8.5 / rr; g["pz"] = 4 + (g["pz"] - 4) * 8.5 / rr
-    if g["lock"]:
-        diff = (math.atan2(wx - g["px"], wz - g["pz"]) - g["yaw"] + math.pi) % (2 * math.pi) - math.pi; g["yaw"] += diff * .12
-    if g["frozen"] <= 0 and not g["broke"]: g["ph"] += .004
-    g["a"] += g["av"]
-    if not g["broke"]: g["av"] += -.035 * g["a"] - .07 * g["av"]
-    else:
-        g["a"] = min(1.45, g["a"] + .02); g["broke"] += 1
-        if g["broke"] > 90:
-            keep = {k: g[k] for k in ("px", "pz", "yaw", "lock", "score")}; g = reset(g["stand"]); g.update(keep); return
-    g["flash"] = max(0, g["flash"] - 1); g["frozen"] = max(0, g["frozen"] - 1)
-    if g["burn"] > 0:
-        g["burn"] -= 1
-        if not g["broke"]:
-            g["ehp"] -= .2
-            if g["ehp"] <= 0: smash(*torso_target())
-    Xd, ty, tz = torso_target(); ok = aligned(); in_range = ok and tz <= REACH + .05
-    if fire:
-        g["gtimer"] += 1; g["ptimer"] += 1
-        if g["gtimer"] >= S["rate"]:
-            g["gtimer"] = 0
-            for off in ((-.9, 0, .9) if S.get("spread") else (0,)):
-                sc = .05 if S.get("homing") else .45
-                e = (Xd + off * .5 + random.uniform(-sc, sc), ty + random.uniform(-sc, sc * 1.5), min(tz, REACH)) if ok else (off * .5 + random.uniform(-.5, .5), random.uniform(-.4, .4), 4.5)
-                g["ghosts"].append(dict(t=0, ok=ok, s=(random.uniform(-.7, .7), random.uniform(-.5, .2), 1.0), e=e))
-            if random.random() < .55: g["texts"].append([random.randint(120, 780), random.randint(120, 330), S["cry"], 22, random.randint(34, 56)])
-        if g["ptimer"] >= max(4, S["rate"] * 2):
-            g["ptimer"] = 0; f = g["fists"][g["nextf"]]; g["nextf"] ^= 1
-            if f["p"] is None: f["p"] = 0.0; f["hit"] = False
-    for f in g["fists"]:
-        if f["p"] is not None:
-            f["p"] += 1 / 8
-            if f["p"] >= .5 and not f["hit"]:
-                f["hit"] = True
-                if in_range: hit(S["dmg"] * 2.5, Xd + f["side"] * .13, ty, tz, S["color"], True)
-                g["shake"] = max(g["shake"], 3)
-            if f["p"] >= 1: f["p"] = None
-    for gh in g["ghosts"][:]:
-        gh["t"] += .16
-        if gh["t"] >= 1:
-            g["ghosts"].remove(gh)
-            if gh["ok"]: hit(S["dmg"], *gh["e"], S["color"])
-    g["shake"] = int(g["shake"] * .8)
-    for sp in g["sparks"][:]:
-        sp[0] += sp[2]; sp[1] += sp[3]; sp[3] += .5; sp[4] -= 1
-        if sp[4] <= 0: g["sparks"].remove(sp)
-
-def seg3(a, b, col, w=1):
-    N = .3
-    if a[2] < N and b[2] < N: return
-    if a[2] < N: t = (N - a[2]) / (b[2] - a[2]); a = tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
-    elif b[2] < N: t = (N - b[2]) / (a[2] - b[2]); b = tuple(b[i] + (a[i] - b[i]) * t for i in range(3))
-    line(view, col, proj(*a)[:2], proj(*b)[:2], w)
-def draw_room(S, spot=True):
-    for y in range(0, H // 2, 10): view.fill(mix((14, 8, 30), (45, 22, 70), y / (H / 2)), (0, y, W, 10))
-    rrect(view, (60, 35, 90), (0, H // 2 - 60, W, 60)); hy = H // 2; view.fill((36, 30, 50), (0, hy, W, H - hy)); Y0 = -1.6
-    for k in range(-9, 10):
-        v = k * 2
-        a, b = cam(v, -16), cam(v, 24); seg3((a[0], Y0, a[1]), (b[0], Y0, b[1]), (70, 55, 100))
-        a, b = cam(-18, v + 4), cam(18, v + 4); seg3((a[0], Y0, a[1]), (b[0], Y0, b[1]), (70, 55, 100))
-    ring = [cam(10 * math.cos(i * math.pi / 32), 4 + 10 * math.sin(i * math.pi / 32)) for i in range(65)]
-    for i in range(64): seg3((ring[i][0], Y0, ring[i][1]), (ring[i + 1][0], Y0, ring[i + 1][1]), mix((36, 30, 50), S["color"], .7), 3)
-    for i in range(16):
-        X, Z = cam(13 * math.cos(i * math.pi / 8), 4 + 13 * math.sin(i * math.pi / 8))
-        if Z > .5: a = proj(X, 3.5, Z); b = proj(X, Y0, Z); line(view, (95, 65, 150), a[:2], b[:2], max(2, int(.35 * a[2])))
-    if spot:
-        Xd, Zd = dummy_pos()
-        if Zd > .6: sx, sy, sc = proj(Xd, Y0, Zd); eclip(view, mix((36, 30, 50), S["color"], .25), (sx - 1.2 * sc, sy - .3 * sc, 2.4 * sc, .6 * sc))
-
-def draw_dummy():
-    Xd, Zd = dummy_pos()
-    if Zd < .6: return
-    a = g["a"]; Y0 = -1.6; tint = (150, 225, 255) if g["frozen"] > 0 else None
-    def C(c):
-        c = mix(c, tint, .6) if tint else c
-        return mix(c, (255, 255, 255), .5) if g["flash"] > 0 else c
-    def up(y, x=0): return (Xd + x, -.5 + y * math.cos(a), Zd + y * math.sin(a))
-    bx, by, bs = proj(Xd, Y0, Zd); eclip(view, (35, 30, 45), (bx - .8 * bs, by - .2 * bs, 1.6 * bs, .4 * bs))
-    limb((Xd, Y0 + .1, Zd), (Xd, -.5, Zd), .1, .1, C((120, 120, 135)), 5)
-    cloth = C((205, 170, 110)); p = up(.12); sphere(p[0], p[1], p[2], .42, cloth)
-    for s in (1, -1): limb(up(.95, s * .5), up(.55, s * .8), .13, .12, cloth, 5)
-    p = up(.72); sphere(p[0], p[1], p[2], .54, cloth); h = up(1.6); sphere(h[0], h[1], h[2], .32, cloth)
-    t = up(.72); tz = t[2] - .5
-    for r, c in ((.32, (200, 40, 40)), (.22, (240, 240, 240)), (.12, (200, 40, 40))):
-        sx, sy, s = proj(t[0], t[1], tz); circ(view, C(c), (int(sx), int(sy)), max(1, int(r * s)))
-    sx, sy, s = proj(h[0], h[1], h[2] - .3)
-    for dxm in (-.1, .1): circ(view, (40, 25, 15), (int(sx + dxm * s), int(sy - .05 * s)), max(1, int(.04 * s)))
-    if g["burn"] > 0:
-        for _ in range(6): sphere(t[0] + random.uniform(-.4, .4), t[1] + random.uniform(-.3, .9), tz, random.uniform(.08, .18), random.choice([(255, 200, 40), (255, 110, 20), (230, 50, 10)]), glow)
-
-def draw_pov(S, firing):
-    Xd, ty, tz = torso_target(); tz_c = min(tz, REACH); ok = aligned()
-    for f in g["fists"]:
-        s = f["side"]; p = f["p"]; rest = (s * .5, -.58 + math.sin(g["t"] / 25 + s) * .015, 1.2)
-        if p is None: pos = rest
-        else: e = math.sin(math.pi * p); tgt = (Xd + s * .13, ty + s * .04, tz_c) if ok else (s * .13, 0.0, 4.2); pos = tuple(lerp(rest[i], tgt[i], e) for i in range(3))
-        sh = (s * .85, -1.15, .45); limb(sh, pos, .19, S["fist"] * .8, S["color"], 22)
-        for tt in (.55, .7, .85):
-            q = tuple(lerp(sh[i], pos[i], tt) for i in range(3)); sphere(q[0], q[1], q[2], lerp(.19, S["fist"] * .8, tt) * 1.08, S["dark"] if tt != .7 else S["color"])
-        r = S["fist"]; sphere(pos[0], pos[1], pos[2], r, S["color"])
-        for k in range(4): sphere(pos[0] + (k - 1.5) * r * .5, pos[1] + r * .32, pos[2] + r * .1, r * .26, mix(S["color"], (255, 255, 255), .25))
-        sphere(pos[0] - s * r * .85, pos[1] - r * .05, pos[2] - r * .1, r * .3, S["color"])
-        if firing: sx, sy, sc = proj(*pos); circ(glow, S["color"] + (60,), (int(sx), int(sy)), int(min(r * sc * 1.7, 600)))
-
-def render_game(S, fire):
-    glow.fill((0, 0, 0, 0)); draw_room(S); draw_dummy()
-    for gh in sorted(g["ghosts"], key=lambda q: -q["e"][2]):
-        pos = tuple(lerp(gh["s"][i], gh["e"][i], gh["t"]) for i in range(3)); prev = tuple(lerp(gh["s"][i], gh["e"][i], max(0, gh["t"] - .35)) for i in range(3))
-        line(glow, S["color"] + (90,), proj(*prev)[:2], proj(*pos)[:2], max(2, int(.05 * proj(*pos)[2]))); sphere(pos[0], pos[1], pos[2], .14, S["color"])
-    draw_pov(S, fire)
-    ox, oy = (random.randint(-g["shake"], g["shake"]), random.randint(-g["shake"], g["shake"])) if g["shake"] else (0, 0)
-    view.blit(glow, (0, 0)); screen.fill((0, 0, 0)); screen.blit(view, (ox, oy))
-    for s in g["sparks"]: circ(screen, s[5], (int(s[0]), int(s[1])), max(1, s[4] // 4))
-    for t in g["texts"][:]:
-        if U["mode"] == "play": t[3] -= 1; t[1] -= 1.5
-        if t[3] <= 0: g["texts"].remove(t); continue
-        text(screen, t[2], t[4], S["color"], t[0], t[1], "l")
-    Xd, ty, tz = torso_target()
-    rrect(screen, (60, 60, 60), (690, 10, 200, 16)); rrect(screen, (230, 60, 60), (690, 10, 200 * max(0, g["ehp"]) / DHP, 16))
-    text(screen, f"{S['name']} - {S['desc']}", 19, S["color"], 10, 18, "l"); text(screen, f"Dummies broken: {g['score']}", 19, (255, 255, 255), 10, 44, "l")
-    Xh, Zh = dummy_pos()
-    if not g["broke"]:
-        if not aligned(): text(screen, "<< TURN" if Xh < 0 else "TURN >>", 30, (255, 255, 120), W // 2 + (-300 if Xh < 0 else 300), 250)
-        elif tz > REACH + .05: text(screen, "MOVE CLOSER!", 30, (255, 255, 120), W // 2, 120)
-    rx, ry = 845, 128; circ(screen, (110, 100, 150), (rx, ry), 42, 2); vx, vy = Xh * 5, -Zh * 5; dv = math.hypot(vx, vy)
-    if dv > 38: vx, vy = vx * 38 / dv, vy * 38 / dv
-    circ(screen, (230, 60, 60), (rx + vx, ry + vy), 6); circ(screen, S["color"], (rx, ry), 5)
-    if g["broke"]: text(screen, "BROKEN!", 56, (255, 255, 255), W // 2, 130)
-    joy = next((t for t in touches.values() if t["role"] == "joy"), None); jx, jy = (joy["ox"], joy["oy"]) if joy else (120, 400)
-    circ(screen, (110, 100, 150), (int(jx), int(jy)), 60, 3)
-    if joy:
-        dx, dy = joy["x"] - jx, joy["y"] - jy; d = max(1, math.hypot(dx, dy)); c = min(d, 60) / d
-        circ(screen, (170, 160, 220), (int(jx + dx * c), int(jy + dy * c)), 26)
-    else: circ(screen, (110, 100, 150), (int(jx), int(jy)), 26, 3)
-    held = any(t["role"] == "fire" for t in touches.values())
-    circ(screen, S["color"] if held else (70, 60, 100), FIRE, FIRE_R); circ(screen, S["color"], FIRE, FIRE_R, 4); text(screen, "BARRAGE", 26, (255, 255, 255), *FIRE)
-
-def draw_ui():
-    S = STANDS[g["stand"]]
-    for r, lab, a, c in buttons():
-        base = c or (70, 60, 120)
-        if U["ft"] > 0 and U["flash"] == r: base = mix(base, (255, 255, 255), .5)
-        rrect(screen, base, r, border_radius=14)
-        sel = (a == f"pick:{U['sel']}") or (a == f"stand:{g['stand']}") or (a == "lock" and g["lock"])
-        rrect(screen, (255, 255, 255) if sel else (S["color"] if not c else mix(c, (0, 0, 0), .4)), r, 4 if sel else 3, border_radius=14)
-        text(screen, lab, 30 if r.h > 55 and not c else 24, (20, 20, 30) if c else (255, 255, 255), r.centerx, r.centery, shadow=not c)
-    U["ft"] = max(0, U["ft"] - 1)
-
-def menu_bg(S):
-    g["yaw"] += .004
-    draw_room(S, False); screen.blit(view, (0, 0))
-    for p in U["parts"]:
-        p[1] -= p[2]
-        if p[1] < -10: p[0] = random.randint(0, W); p[1] = H + 10
-        circ(screen, mix((20, 10, 40), S["color"], .5), (int(p[0]), int(p[1])), p[3])
-
-def stand_stage(i, cx, cy, sc):
-    S = STANDS[i]; glow.fill((0, 0, 0, 0)); circ(glow, S["color"] + (45,), (cx, cy), int(sc * 1.6)); eclip(glow, (0, 0, 0, 120), (cx - sc * .7, cy + sc * 1.3, sc * 1.4, sc * .3))
-    screen.blit(glow, (0, 0)); draw_model(screen, i, U["yaw"], cx, cy, sc)
-
-def render_menu():
-    S = STANDS[g["stand"]]; menu_bg(S); stand_stage(g["stand"], 660, 270, 105)
-    text(screen, "SPIRIT", 70, S["color"], 60, 52, "l"); text(screen, "BARRAGE", 70, (255, 255, 255), 60, 112, "l")
-    text(screen, f"Equipped: {S['name']}   |   Best: {U['best']} dummies", 20, (200, 200, 230), 60, 420, "l"); draw_ui()
-
-def render_select():
-    i = U["sel"]; S = STANDS[i]; menu_bg(S); stand_stage(i, 450, 262, 100)
-    text(screen, S["name"].upper(), 48, S["color"], W // 2, 38); text(screen, S["desc"], 22, (220, 220, 240), W // 2, 82)
-    mxd = 2.2
-    for k, (lab, v) in enumerate((("POWER", S["dmg"] / mxd), ("SPEED", 1 - (S["rate"] - 2) / 5 * .8))):
-        y = 140 + k * 30; text(screen, lab, 18, (255, 255, 255), 130, y, "r"); rrect(screen, (60, 60, 80), (140, y - 8, 150, 16), border_radius=6); rrect(screen, S["color"], (140, y - 8, int(150 * v), 16), border_radius=6)
-    text(screen, "EQUIPPED" if i == g["stand"] else "Drag to spin", 18, (255, 255, 120) if i == g["stand"] else (170, 170, 200), W // 2, 410)
-    draw_ui()
-
-def render_how():
-    S = STANDS[g["stand"]]; menu_bg(S); rrect(screen, (20, 12, 40), (120, 70, 660, 330), border_radius=18); rrect(screen, S["color"], (120, 70, 660, 330), 4, border_radius=18)
-    text(screen, "HOW TO PLAY", 44, S["color"], W // 2, 110)
-    for k, ln in enumerate(("Drag the LEFT side to walk.", "Drag the RIGHT side to look around.", "Hold BARRAGE to punch (drag it to turn too).", "Tap LOCK to auto-face the dummy.", "Break the dummy to score!")):
-        text(screen, ln, 24, (255, 255, 255), W // 2, 180 + k * 48)
-    draw_ui()
-
-# ---------- main loop ----------
-if SHOT:
-    U["mode"] = SHOT[0]; g["stand"] = U["sel"] = int(SHOT[1]) if len(SHOT) > 1 else 0
-    for a_ in SHOT[2:]:
-        if a_.startswith("yaw="): g["yaw"] = float(a_[4:])
-        if a_ == "lock": g["lock"] = True
-
-async def main():
-    global g
-    frame = 0
-    try:
-        if True:
-            while True:
-                for e in pygame.event.get():
-                    if e.type == pygame.QUIT: save(); raise SystemExit
-                    elif e.type == pygame.KEYDOWN:
-                        m = U["mode"]
-                        if pygame.K_1 <= e.key <= pygame.K_8:
-                            (U.__setitem__("sel", e.key - pygame.K_1) if m == "select" else g.__setitem__("stand", e.key - pygame.K_1))
-                        elif e.key == pygame.K_r and m == "play": g = reset(g["stand"])
-                        elif e.key in (pygame.K_ESCAPE, pygame.K_p):
-                            if m == "play": setmode("pause")
-                            elif m == "pause": setmode("play")
-                            elif m in ("select", "how"): do("back")
-                            elif m == "menu" and e.key == pygame.K_ESCAPE: save(); raise SystemExit
-                        elif e.key == pygame.K_RETURN and m == "menu": do("play")
-                    elif e.type == FD: press(e.finger_id, e.x * W, e.y * H)
-                    elif e.type == FM: drag(e.finger_id, e.x * W, e.y * H)
-                    elif e.type == FU: release(e.finger_id)
-                    elif e.type == pygame.MOUSEBUTTONDOWN and not getattr(e, "touch", False): press("m", *e.pos)
-                    elif e.type == pygame.MOUSEMOTION and not getattr(e, "touch", False): drag("m", *e.pos)
-                    elif e.type == pygame.MOUSEBUTTONUP and not getattr(e, "touch", False): release("m")
-
-                S = STANDS[g["stand"]]; m = U["mode"]
-                if not any(t["role"] == "rot" for t in touches.values()): U["yaw"] += .02
-                fire = False
-                if m == "play":
-                    k = pygame.key.get_pressed()
-                    mx = (k[pygame.K_RIGHT] or k[pygame.K_d]) - (k[pygame.K_LEFT] or k[pygame.K_a]); mz = (k[pygame.K_UP] or k[pygame.K_w]) - (k[pygame.K_DOWN] or k[pygame.K_s]); fire = bool(k[pygame.K_SPACE]); g["yaw"] += (int(k[pygame.K_e]) - int(k[pygame.K_q])) * .04
-                    for t in touches.values():
-                        if t["role"] == "fire": fire = True
-                        elif t["role"] == "joy":
-                            dx, dy = t["x"] - t["ox"], t["y"] - t["oy"]; d = math.hypot(dx, dy)
-                            if d > 8: sc = min(d, 60) / 60; mx += dx / d * sc; mz -= dy / d * sc
-                    if SHOT: fire = True
-                    sim(S, fire, mx, mz); S = STANDS[g["stand"]]
-                if m in ("play", "pause"):
-                    render_game(S, fire)
-                    if m == "pause":
-                        ov = pygame.Surface((W, H), pygame.SRCALPHA); ov.fill((10, 5, 25, 170)); screen.blit(ov, (0, 0)); text(screen, "PAUSED", 56, S["color"], W // 2, 85)
-                    draw_ui()
-                elif m == "menu": render_menu()
-                elif m == "select": render_select()
-                elif m == "how": render_how()
-                pygame.display.flip(); clock.tick(60); frame += 1; await asyncio.sleep(0)
-                if SHOT and frame == 50: pygame.image.save(screen, f"/tmp/shot_{SHOT[0]}.png"); break
-
-    except SystemExit: raise
-    except Exception:
-        import traceback
-        tb = traceback.format_exc()
-        if SHOT: print(tb); raise SystemExit
-        try: open(os.path.join(os.path.dirname(SAVE), "crash_log.txt"), "w").write(tb)
-        except Exception: pass
-        small = pygame.font.Font(None, 22); lines = tb.strip().split("\n")[-9:]
-        while True:
-            for e in pygame.event.get():
-                if e.type == pygame.QUIT: raise SystemExit
-            screen.fill((30, 0, 0)); text(screen, "OOPS - screenshot this and send it to Claude", 30, (255, 220, 120), W // 2, 40)
-            for k, ln in enumerate(lines): screen.blit(small.render(ln[:110], True, (255, 255, 255)), (20, 90 + k * 26))
-            pygame.display.flip(); clock.tick(10); await asyncio.sleep(0)
-
-asyncio.run(main())
+def hp_for(): return int(((1200 + 400 * g["level"]) if g["boss"] else (350 + 120 * g["level"])) * HPMUL) + 1
+def respawn():
+    g.update(a=0.0, av=0.0, flash=0, frozen=0, burn=0, broke=0, ghosts=[], shots=[], 
